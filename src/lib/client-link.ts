@@ -9,19 +9,19 @@ export type ResolvedLink = { link: AccessLinkRow; client: ClientRow };
 
 /**
  * Turns a token from a client URL into its link and client, or null when the
- * token is unknown, expired, cancelled or for another purpose. Callers must show
+ * token is unknown, expired, cancelled or (when a purpose is given) for another purpose. Callers must show
  * no client data at all when this returns null.
  */
-export async function resolveClientLink(token: string, purpose: LinkPurpose): Promise<ResolvedLink | null> {
+export async function resolveClientLink(token: string, purpose?: LinkPurpose): Promise<ResolvedLink | null> {
   if (!looksLikeToken(token)) return null;
   const db = createAdminClient();
   const { data: link } = await db
     .from("access_links")
     .select("id, client_id, contract_id, purpose, expires_at, revoked_at, last_opened_at, created_at")
     .eq("token_hash", hashToken(token))
-    .eq("purpose", purpose)
     .maybeSingle<AccessLinkRow>();
   if (!link || !isLinkUsable(link)) return null;
+  if (purpose && link.purpose !== purpose) return null;
 
   const { data: client } = await db.from("clients").select("*").eq("id", link.client_id).maybeSingle<ClientRow>();
   if (!client) return null;

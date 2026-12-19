@@ -120,8 +120,13 @@ update public.contracts set status = 'completed', closed_on = '2027-12-31', clos
   where id = '30000000-0000-0000-0000-000000000001';
 
 -- 8. Payments: one Razorpay payment per payment ID; reversed, never edited or deleted.
+select public.t_refused($$insert into public.dues (contract_id, number, amount_paise, due_date)
+  values ('30000000-0000-0000-0000-000000000001', 1, 100, '2027-01-01')$$, 'no new dues on an accepted contract');
+insert into public.contracts (id, client_id, business_id, program, total_fee_paise) values
+  ('30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001',
+   '20000000-0000-0000-0000-000000000001', '12-month cohort', 12000000);
 insert into public.dues (id, contract_id, number, amount_paise, due_date) values
-  ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', 1, 12000000, '2027-01-01');
+  ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000002', 1, 12000000, '2027-01-01');
 insert into public.payments (id, due_id, amount_paise, method, reference, paid_at) values
   ('50000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 12000000, 'razorpay', 'pay_123', now());
 select public.t_refused($$insert into public.payments (due_id, amount_paise, method, reference, paid_at)
@@ -168,5 +173,99 @@ select public.t_check(
      and allowed_mime_types = array['application/pdf', 'image/jpeg', 'image/png']
    from storage.buckets where id = 'client-files'),
   'client-files bucket is private, 10 MB, PDF/JPG/PNG');
+
+-- ---------------------------------------------------------------------------
+-- Step 2: approval, terms changes and acceptance
+-- ---------------------------------------------------------------------------
+insert into public.contracts (id, client_id, business_id, program, total_fee_paise, money_back) values
+  ('30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000001',
+   '20000000-0000-0000-0000-000000000001', '12-month cohort', 6000000, false);
+insert into public.dues (contract_id, number, amount_paise, due_date) values
+  ('30000000-0000-0000-0000-000000000003', 1, 3000000, '2027-01-01'),
+  ('30000000-0000-0000-0000-000000000003', 2, 3000000, '2027-02-01');
+
+-- 15. The admin cannot approve by changing the status.
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+update public.contracts set status = 'awaiting_approval' where id = '30000000-0000-0000-0000-000000000003';
+select public.t_refused($$update public.contracts set status = 'approved' where id = '30000000-0000-0000-0000-000000000003'$$,
+  'admin cannot set Approved directly');
+select public.t_refused($$update public.contracts set status = 'accepted' where id = '30000000-0000-0000-0000-000000000003'$$,
+  'admin cannot set Accepted directly');
+reset role;
+
+-- 16. A decision is only possible while awaiting approval, and it moves the contract.
+select public.t_refused($$insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-00000000000b', 'approved', 'h')$$,
+  'cannot approve a draft');
+select public.t_act_as('00000000-0000-0000-0000-00000000000b', 'aal2');
+set role authenticated;
+insert into public.approvals (contract_id, user_id, decision, comment, terms_hash)
+  values ('30000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-00000000000b', 'returned', 'Fix the dates', 'h0');
+reset role;
+select public.t_check((select status = 'draft' from public.contracts where id = '30000000-0000-0000-0000-000000000003'),
+  'returned contract goes back to Draft');
+update public.contracts set status = 'awaiting_approval' where id = '30000000-0000-0000-0000-000000000003';
+select public.t_act_as('00000000-0000-0000-0000-00000000000b', 'aal2');
+set role authenticated;
+insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-00000000000b', 'approved', 'h1');
+reset role;
+select public.t_check((select status = 'approved' from public.contracts where id = '30000000-0000-0000-0000-000000000003'),
+  'approved contract is Approved');
+
+-- 17. Changing the fee after approval cancels the approval and the open agreement link.
+update public.contracts set status = 'sent' where id = '30000000-0000-0000-0000-000000000003';
+insert into public.access_links (id, client_id, contract_id, purpose, token_hash, expires_at) values
+  ('70000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001',
+   '30000000-0000-0000-0000-000000000003', 'agreement', 'hash-1', now() + interval '14 days');
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+update public.contracts set total_fee_paise = 7000000 where id = '30000000-0000-0000-0000-000000000003';
+reset role;
+select public.t_check((select status = 'draft' from public.contracts where id = '30000000-0000-0000-0000-000000000003'),
+  'fee change after approval returns to Draft');
+select public.t_check((select revoked_at is not null from public.access_links where id = '70000000-0000-0000-0000-000000000001'),
+  'fee change after approval cancels the agreement link');
+
+-- 18. Changing a due after approval does the same.
+update public.contracts set total_fee_paise = 6000000, status = 'awaiting_approval' where id = '30000000-0000-0000-0000-000000000003';
+insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-00000000000b', 'approved', 'h2');
+update public.contracts set status = 'sent' where id = '30000000-0000-0000-0000-000000000003';
+update public.dues set due_date = '2027-03-01' where contract_id = '30000000-0000-0000-0000-000000000003' and number = 2;
+select public.t_check((select status = 'draft' from public.contracts where id = '30000000-0000-0000-0000-000000000003'),
+  'due change after approval returns to Draft');
+
+-- 19. Acceptance only with the approved terms, an open link, and only once.
+update public.contracts set status = 'awaiting_approval' where id = '30000000-0000-0000-0000-000000000003';
+insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-00000000000b', 'approved', 'h3');
+update public.contracts set status = 'sent' where id = '30000000-0000-0000-0000-000000000003';
+insert into public.access_links (id, client_id, contract_id, purpose, token_hash, expires_at) values
+  ('70000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001',
+   '30000000-0000-0000-0000-000000000003', 'agreement', 'hash-2', now() + interval '14 days');
+select public.t_refused($$select public.record_acceptance('30000000-0000-0000-0000-000000000003',
+  '70000000-0000-0000-0000-000000000002', 'h2', 'Client', 'Owner', '[]', 'p', repeat('a', 64), now(), null, null, now())$$,
+  'acceptance refused when terms differ from the approved ones');
+select public.t_refused($$select public.record_acceptance('30000000-0000-0000-0000-000000000003',
+  '70000000-0000-0000-0000-000000000001', 'h3', 'Client', 'Owner', '[]', 'p', repeat('a', 64), now(), null, null, now())$$,
+  'acceptance refused through a cancelled link');
+select public.record_acceptance('30000000-0000-0000-0000-000000000003',
+  '70000000-0000-0000-0000-000000000002', 'h3', 'Client', 'Owner', '[]', 'p', repeat('a', 64), now(), null, null, now());
+select public.t_check((select status = 'accepted' from public.contracts where id = '30000000-0000-0000-0000-000000000003'),
+  'accepted contract is Accepted');
+select public.t_refused($$select public.record_acceptance('30000000-0000-0000-0000-000000000003',
+  '70000000-0000-0000-0000-000000000002', 'h3', 'Client', 'Owner', '[]', 'p', repeat('a', 64), now(), null, null, now())$$,
+  'a contract is accepted only once');
+set role authenticated;
+select public.t_refused($$select public.record_acceptance('30000000-0000-0000-0000-000000000003',
+  '70000000-0000-0000-0000-000000000002', 'h3', 'Client', 'Owner', '[]', 'p', repeat('a', 64), now(), null, null, now())$$,
+  'staff cannot call record_acceptance');
+reset role;
+select public.t_refused($$update public.dues set amount_paise = 1 where contract_id = '30000000-0000-0000-0000-000000000003'$$,
+  'dues of an accepted contract cannot change');
+update public.dues set status = 'paid' where contract_id = '30000000-0000-0000-0000-000000000003' and number = 1;
+select public.t_check(true, 'due status can still change after acceptance');
 
 \echo 'All schema rule checks passed.'

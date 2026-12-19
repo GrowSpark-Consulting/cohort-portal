@@ -2,8 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { Badge, Card, cx, DefinitionList, EmptyState, PageHeader } from "@/components/ui";
-import { formatDateIST, formatDateTimeIST } from "@/lib/format";
+import { Badge, ButtonLink, Card, cx, DefinitionList, EmptyState, PageHeader } from "@/components/ui";
+import { formatDateIST, formatDateTimeIST, formatPaise } from "@/lib/format";
 import { describeActivity } from "@/lib/activity";
 import { isLinkUsable } from "@/lib/links";
 import { recordStatus, RECORD_STATUS_LABELS, RECORD_STATUS_TONES } from "@/lib/client-status";
@@ -57,8 +57,8 @@ export default async function ClientProfilePage({ params, searchParams }: PagePr
         .eq("client_id", id)
         .order("created_at", { ascending: false })
         .returns<AccessLinkRow[]>(),
-      db.from("contracts").select("id, status, program, created_at").eq("client_id", id).returns<
-        Array<{ id: string; status: ContractStatus; program: string; created_at: string }>
+      db.from("contracts").select("id, status, program, total_fee_paise, parent_contract_id, created_at").eq("client_id", id).returns<
+        Array<{ id: string; status: ContractStatus; program: string; total_fee_paise: number | null; parent_contract_id: string | null; created_at: string }>
       >(),
       db.from("activity_log").select("*").eq("client_id", id).order("created_at", { ascending: false }).limit(200).returns<ActivityRow[]>(),
       db.from("users").select("id, name"),
@@ -205,9 +205,41 @@ export default async function ClientProfilePage({ params, searchParams }: PagePr
       )}
 
       {tab === "contracts" && (
-        <EmptyState title="Contracts arrive in build step 2">
-          The contract builder, approval and client acceptance are the next step of version 1.
-        </EmptyState>
+        <div className="space-y-4">
+          {isAdmin && (
+            <div className="flex justify-end">
+              <ButtonLink href={`/clients/${id}/contracts/new`}>New contract</ButtonLink>
+            </div>
+          )}
+          {(contracts ?? []).length === 0 ? (
+            <EmptyState title="No contracts yet">
+              {isAdmin ? "Create one once the client has confirmed their details." : "Raja creates contracts here."}
+            </EmptyState>
+          ) : (
+            <Card className="overflow-hidden">
+              <ul className="divide-y divide-stone-100">
+                {[...(contracts ?? [])]
+                  .sort((a, b) => b.created_at.localeCompare(a.created_at))
+                  .map((k) => (
+                    <li key={k.id}>
+                      <Link href={`/contracts/${k.id}`} className="flex items-center justify-between gap-3 px-5 py-3.5 hover:bg-stone-50">
+                        <div>
+                          <p className="font-medium">{k.program}</p>
+                          <p className="text-sm text-stone-500">
+                            {k.total_fee_paise !== null ? formatPaise(k.total_fee_paise) : "Monthly"} · created {formatDateIST(k.created_at)}
+                          </p>
+                        </div>
+                        <div className="flex gap-2">
+                          {k.parent_contract_id && <Badge tone="blue">Amendment</Badge>}
+                          <Badge tone={RECORD_STATUS_TONES[k.status]}>{RECORD_STATUS_LABELS[k.status]}</Badge>
+                        </div>
+                      </Link>
+                    </li>
+                  ))}
+              </ul>
+            </Card>
+          )}
+        </div>
       )}
 
       {tab === "payments" && (

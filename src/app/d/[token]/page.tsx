@@ -5,16 +5,17 @@ import { ClientShell } from "./client-shell";
 import { DataNotice } from "./data-notice";
 import { DetailsForm } from "./details-form";
 import { UploadList } from "./upload-list";
+import { AgreementPage } from "./agreement-page";
 
 export const metadata: Metadata = {
-  title: "Your details",
+  title: "Grow Spark Consulting",
   referrer: "no-referrer",
   robots: { index: false, follow: false },
 };
 
-export default async function ClientDetailsPage({ params }: PageProps<"/d/[token]">) {
+export default async function ClientLinkPage({ params }: PageProps<"/d/[token]">) {
   const { token } = await params;
-  const [resolved, contact] = await Promise.all([resolveClientLink(token, "details"), contactDetails()]);
+  const [resolved, contact] = await Promise.all([resolveClientLink(token), contactDetails()]);
 
   if (!resolved) {
     // Show nothing about the client for an unknown, expired or cancelled link.
@@ -29,6 +30,24 @@ export default async function ClientDetailsPage({ params }: PageProps<"/d/[token
   }
 
   await markOpened(resolved);
+
+  if (resolved.link.purpose === "agreement") {
+    return (
+      <ClientShell>
+        <AgreementPage token={token} resolved={resolved} contactName={contact.name} />
+      </ClientShell>
+    );
+  }
+  if (resolved.link.purpose !== "details") {
+    // Payment links arrive in step 3.
+    return (
+      <ClientShell>
+        <h1 className="text-xl font-semibold">This page is not ready yet</h1>
+        <p className="mt-2 text-stone-600">Please ask {contact.name} for help.</p>
+      </ClientShell>
+    );
+  }
+
   const { client, link } = resolved;
   const firstName = client.full_name.split(/\s+/)[0];
 

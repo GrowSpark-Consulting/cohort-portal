@@ -37,7 +37,7 @@ export function describeActivity(action: string, details: Record<string, unknown
     case "document.unverified":
       return `Document marked unverified: ${d("label")}`;
     case "link.created":
-      return `${d("purpose") === "details" ? "Details" : d("purpose")} link created`;
+      return `${d("purpose") === "details" ? "Details" : d("purpose") === "agreement" ? "Agreement" : "Payments"} link created`;
     case "link.revoked":
       return "Client link cancelled";
     case "link.opened":
@@ -46,6 +46,28 @@ export function describeActivity(action: string, details: Record<string, unknown
       return "Client agreed to the data notice";
     case "client.details_submitted":
       return "Client submitted their details";
+    case "contract.created":
+      return `Contract created: ${d("program")}`;
+    case "contract.updated":
+      return `Contract terms saved: ${d("program")}`;
+    case "contract.submitted":
+      return "Contract submitted for approval";
+    case "contract.withdrawn":
+      return "Contract withdrawn from approval";
+    case "contract.deleted":
+      return "Draft contract deleted";
+    case "contract.approved":
+      return "Contract approved";
+    case "contract.returned":
+      return `Contract returned: ${d("comment")}`;
+    case "contract.amendment_created":
+      return "Amendment created";
+    case "contract.closed":
+      return `Contract closed (${d("outcome") === "ended_early" ? "ended early" : "completed"}): ${d("reason")}`;
+    case "otp.sent":
+      return "Acceptance code emailed to client";
+    case "contract.accepted":
+      return "Client accepted the agreement";
     default:
       return action;
   }
