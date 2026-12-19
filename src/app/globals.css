@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* Grow Spark: deep green brand with a warm spark accent. */
+  --color-brand-50: #eefbf3;
+  --color-brand-100: #d6f5e1;
+  --color-brand-200: #b0e9c7;
+  --color-brand-500: #22a565;
+  --color-brand-600: #168551;
+  --color-brand-700: #136a43;
+  --color-brand-900: #0d3d28;
+  --color-spark-500: #f59e0b;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  @apply bg-stone-50 text-stone-900;
+}
+
+::selection {
+  @apply bg-brand-200;
+}
+
+:focus-visible {
+  @apply outline-2 outline-offset-2 outline-brand-500;
+}

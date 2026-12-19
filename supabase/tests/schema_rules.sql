@@ -1,0 +1,172 @@
+-- Checks the database-level rules from the build spec against plain Postgres.
+-- Run with scripts/test-db.sh. Stops at the first failure.
+\set ON_ERROR_STOP on
+\set QUIET on
+
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-00000000000a', 'admin@example.test'),
+  ('00000000-0000-0000-0000-00000000000b', 'approver@example.test'),
+  ('00000000-0000-0000-0000-00000000000c', 'stranger@example.test');
+insert into public.users (id, name, email, role) values
+  ('00000000-0000-0000-0000-00000000000a', 'Admin', 'admin@example.test', 'admin'),
+  ('00000000-0000-0000-0000-00000000000b', 'Approver', 'approver@example.test', 'approver');
+
+create function public.t_act_as(uid text, aal text) returns void language sql as $$
+  select set_config('request.jwt.claims',
+    json_build_object('sub', uid, 'aal', aal, 'role', 'authenticated')::text, false);
+$$;
+grant execute on function public.t_act_as(text, text) to authenticated, anon;
+
+create function public.t_refused(stmt text, label text) returns void
+language plpgsql as $$
+begin
+  begin
+    execute stmt;
+  exception when others then
+    raise notice 'ok: % (%)', label, sqlerrm;
+    return;
+  end;
+  raise exception 'FAIL: % should have been refused', label;
+end;
+$$;
+grant execute on function public.t_refused(text, text) to authenticated, anon;
+
+create function public.t_check(cond boolean, label text) returns void
+language plpgsql as $$
+begin
+  if not cond then raise exception 'FAIL: %', label; end if;
+  raise notice 'ok: %', label;
+end;
+$$;
+grant execute on function public.t_check(boolean, text) to authenticated, anon;
+
+-- Fixture data, as the server (bypasses RLS).
+insert into public.clients (id, full_name) values
+  ('10000000-0000-0000-0000-000000000001', 'Existing Client');
+insert into public.businesses (id, client_id, name) values
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'Biz');
+insert into public.contracts (id, client_id, business_id, program, total_fee_paise, status) values
+  ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001',
+   '20000000-0000-0000-0000-000000000001', '12-month cohort', 12000000, 'awaiting_approval');
+
+-- 1. Anonymous callers get nothing.
+set role anon;
+select public.t_refused('select * from public.clients', 'anon cannot read clients');
+select public.t_refused('insert into public.clients (full_name) values (''x'')', 'anon cannot insert clients');
+reset role;
+
+-- 2. Staff without 2FA (aal1) see and change nothing.
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal1');
+set role authenticated;
+select public.t_check((select count(*) from public.clients) = 0, 'aal1 staff sees no clients');
+select public.t_refused('insert into public.clients (full_name) values (''x'')', 'aal1 staff cannot insert');
+reset role;
+
+-- 3. A signed-in user who is not staff sees nothing, even with 2FA.
+select public.t_act_as('00000000-0000-0000-0000-00000000000c', 'aal2');
+set role authenticated;
+select public.t_check((select count(*) from public.clients) = 0, 'non-staff sees no clients');
+reset role;
+
+-- 4. Admin with 2FA can read and create records.
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+select public.t_check((select count(*) from public.clients) = 1, 'admin sees clients');
+insert into public.clients (full_name, phone) values ('New Client', '+91 90000 00000');
+select public.t_check((select count(*) from public.clients) = 2, 'admin can add a client');
+select public.t_check((select count(*) from public.otp_codes) = 0, 'otp_codes hidden from staff');
+
+-- 5. Admin cannot approve a contract (spec: "Raja's account cannot approve a contract").
+select public.t_refused($$insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000a', 'approved', 'h')$$,
+  'admin cannot approve (as self)');
+select public.t_refused($$insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000b', 'approved', 'h')$$,
+  'admin cannot approve in the approver''s name');
+reset role;
+
+-- Even the server cannot record an approval by a non-approver.
+select public.t_refused($$insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000a', 'approved', 'h')$$,
+  'service role cannot record admin approval');
+
+-- 6. Approver can approve; returning needs a comment; decisions are permanent.
+select public.t_act_as('00000000-0000-0000-0000-00000000000b', 'aal2');
+set role authenticated;
+insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000b', 'approved', 'h');
+select public.t_refused($$insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000b', 'returned', 'h')$$,
+  'return without comment refused');
+select public.t_refused('insert into public.clients (full_name) values (''y'')', 'approver cannot add clients');
+reset role;
+select public.t_refused('update public.approvals set comment = ''x''', 'approvals cannot be edited');
+select public.t_refused('delete from public.approvals', 'approvals cannot be deleted');
+
+-- 7. An accepted contract is never edited, and cannot go back.
+update public.contracts set status = 'accepted' where id = '30000000-0000-0000-0000-000000000001';
+select public.t_refused($$update public.contracts set total_fee_paise = 1 where id = '30000000-0000-0000-0000-000000000001'$$,
+  'accepted contract fee cannot change');
+select public.t_refused($$update public.contracts set money_back = true where id = '30000000-0000-0000-0000-000000000001'$$,
+  'accepted contract money-back cannot change');
+select public.t_refused($$update public.contracts set status = 'draft' where id = '30000000-0000-0000-0000-000000000001'$$,
+  'accepted contract cannot return to draft');
+select public.t_refused($$delete from public.contracts where id = '30000000-0000-0000-0000-000000000001'$$,
+  'accepted contract cannot be deleted');
+update public.contracts set status = 'active' where id = '30000000-0000-0000-0000-000000000001';
+select public.t_refused($$update public.contracts set status = 'completed' where id = '30000000-0000-0000-0000-000000000001'$$,
+  'closing needs a date');
+update public.contracts set status = 'completed', closed_on = '2027-12-31', close_reason = 'Program finished'
+  where id = '30000000-0000-0000-0000-000000000001';
+
+-- 8. Payments: one Razorpay payment per payment ID; reversed, never edited or deleted.
+insert into public.dues (id, contract_id, number, amount_paise, due_date) values
+  ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', 1, 12000000, '2027-01-01');
+insert into public.payments (id, due_id, amount_paise, method, reference, paid_at) values
+  ('50000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 12000000, 'razorpay', 'pay_123', now());
+select public.t_refused($$insert into public.payments (due_id, amount_paise, method, reference, paid_at)
+  values ('40000000-0000-0000-0000-000000000001', 12000000, 'razorpay', 'pay_123', now())$$,
+  'duplicate Razorpay payment refused');
+select public.t_refused($$update public.payments set amount_paise = 1$$, 'payment amount cannot be edited');
+select public.t_refused($$delete from public.payments$$, 'payments cannot be deleted');
+select public.t_refused($$update public.payments set reversed_at = now()$$, 'reversal needs a reason');
+update public.payments set reversed_at = now(), reversal_reason = 'Entered twice';
+select public.t_refused($$update public.payments set reversal_reason = 'other'$$, 'reversed payment is final');
+
+-- 9. One open payment link per due.
+insert into public.payment_links (due_id, razorpay_link_id, url) values
+  ('40000000-0000-0000-0000-000000000001', 'plink_1', 'https://rzp.io/i/1');
+select public.t_refused($$insert into public.payment_links (due_id, razorpay_link_id, url)
+  values ('40000000-0000-0000-0000-000000000001', 'plink_2', 'https://rzp.io/i/2')$$,
+  'second open link for a due refused');
+
+-- 10. Repeated webhook events are stored once.
+insert into public.webhook_events (razorpay_event_id, type, payload) values ('evt_1', 'payment_link.paid', '{}');
+select public.t_refused($$insert into public.webhook_events (razorpay_event_id, type, payload)
+  values ('evt_1', 'payment_link.paid', '{}')$$, 'duplicate webhook event refused');
+
+-- 11. Published template versions are frozen.
+insert into public.templates (id, name, version, body, published_at) values
+  ('60000000-0000-0000-0000-000000000001', 'cohort-12-month', 1, 'v1 body', now());
+select public.t_refused($$update public.templates set body = 'changed'$$, 'published template cannot change');
+select public.t_refused($$delete from public.templates$$, 'published template cannot be deleted');
+
+-- 12. Activity log is append-only.
+insert into public.activity_log (client_id, action) values ('10000000-0000-0000-0000-000000000001', 'test');
+select public.t_refused($$delete from public.activity_log$$, 'activity cannot be deleted');
+select public.t_refused($$update public.activity_log set action = 'x'$$, 'activity cannot be edited');
+
+-- 13. Documents: only PDF/JPG/PNG up to 10 MB.
+select public.t_refused($$insert into public.documents (client_id, type, file_path, mime_type, size_bytes)
+  values ('10000000-0000-0000-0000-000000000001', 'pan', 'a', 'image/gif', 10)$$, 'gif refused');
+select public.t_refused($$insert into public.documents (client_id, type, file_path, mime_type, size_bytes)
+  values ('10000000-0000-0000-0000-000000000001', 'pan', 'b', 'application/pdf', 10485761)$$, 'over 10 MB refused');
+
+-- 14. Storage bucket is private and restricted.
+select public.t_check(
+  (select not public and file_size_limit = 10485760
+     and allowed_mime_types = array['application/pdf', 'image/jpeg', 'image/png']
+   from storage.buckets where id = 'client-files'),
+  'client-files bucket is private, 10 MB, PDF/JPG/PNG');
+
+\echo 'All schema rule checks passed.'
