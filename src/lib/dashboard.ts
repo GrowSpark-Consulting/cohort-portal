@@ -7,7 +7,10 @@ import { daysBetween, istDate, LATE_DAYS_LIMIT, summariseDues, type DueInput, ty
 
 export type DashContract = { id: string; clientId: string; clientName: string; program: string; status: string; moneyBack: boolean };
 export type DashDue = DueInput & { contract_id: string };
-export type DashRefund = { contract_id: string; amount_paise: number | string; refunded_at: string };
+/** contract_id is null for a refund on a custom payment. */
+export type DashRefund = { contract_id: string | null; amount_paise: number | string; refunded_at: string };
+/** A payment made through a custom payment link (outside any contract). */
+export type DashCustomPayment = { amount_paise: number | string; paid_at: string; reversed_at: string | null };
 
 export type DueLine = { dueId: string; contractId: string; clientId: string; clientName: string; program: string; number: number; dueDate: string; outstandingPaise: number; days: number };
 
@@ -15,6 +18,8 @@ export type Dashboard = {
   month: string;
   collectedThisMonthPaise: number;
   paymentsThisMonth: number;
+  /** Part of collectedThisMonthPaise that came through custom payment links. */
+  customThisMonthPaise: number;
   refundedThisMonthPaise: number;
   dueNext30Paise: number;
   dueNext30: DueLine[];
@@ -41,6 +46,7 @@ export function buildDashboard(input: {
   dues: DashDue[];
   payments: PaymentInput[];
   refunds: DashRefund[];
+  customPayments?: DashCustomPayment[];
   today: string;
 }): Dashboard {
   const { today } = input;
@@ -52,6 +58,8 @@ export function buildDashboard(input: {
 
   const live = payments.filter((p) => !p.reversed_at);
   const thisMonth = live.filter((p) => istDate(p.paid_at).slice(0, 7) === month);
+  const customThisMonth = (input.customPayments ?? []).filter((p) => !p.reversed_at && istDate(p.paid_at).slice(0, 7) === month);
+  const customThisMonthPaise = customThisMonth.reduce((t, p) => t + Number(p.amount_paise), 0);
   const refundsThisMonth = input.refunds.filter((r) => istDate(r.refunded_at).slice(0, 7) === month);
 
   const dueNext30: DueLine[] = [];
@@ -94,8 +102,9 @@ export function buildDashboard(input: {
 
   return {
     month,
-    collectedThisMonthPaise: thisMonth.reduce((t, p) => t + Number(p.amount_paise), 0),
-    paymentsThisMonth: thisMonth.length,
+    collectedThisMonthPaise: thisMonth.reduce((t, p) => t + Number(p.amount_paise), 0) + customThisMonthPaise,
+    paymentsThisMonth: thisMonth.length + customThisMonth.length,
+    customThisMonthPaise,
     refundedThisMonthPaise: refundsThisMonth.reduce((t, r) => t + Number(r.amount_paise), 0),
     dueNext30Paise: dueNext30.reduce((t, d) => t + d.outstandingPaise, 0),
     dueNext30,

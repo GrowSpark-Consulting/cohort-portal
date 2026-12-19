@@ -455,4 +455,74 @@ insert into public.payments (due_id, amount_paise, method, reference, paid_at)
 select public.t_check((select status = 'active' from public.contracts where id = '30000000-0000-0000-0000-000000000007'),
   'past payments with real dates can be entered');
 
+-- 28. Custom payment links: any client, any amount, outside contracts.
+select public.t_act_as('00000000-0000-0000-0000-00000000000b', 'aal2');
+set role authenticated;
+select public.t_refused($$insert into public.custom_payment_links (client_id, purpose, amount_paise, razorpay_link_id, url)
+  values ('10000000-0000-0000-0000-000000000001', 'Workshop fee', 250000, 'plink_X1', 'https://rzp.io/x1')$$,
+  'the approver cannot create a custom link');
+reset role;
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+select public.t_refused($$insert into public.custom_payment_links (client_id, purpose, amount_paise, razorpay_link_id, url)
+  values ('10000000-0000-0000-0000-000000000001', 'x', 250000, 'plink_X0', 'https://rzp.io/x0')$$,
+  'a custom link needs a purpose');
+select public.t_refused($$insert into public.custom_payment_links (client_id, purpose, amount_paise, razorpay_link_id, url)
+  values ('10000000-0000-0000-0000-000000000001', 'Workshop fee', 50, 'plink_X0', 'https://rzp.io/x0')$$,
+  'a custom link is at least Rs. 1');
+insert into public.custom_payment_links (id, client_id, purpose, amount_paise, razorpay_link_id, url, created_by)
+  values ('a0000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'Workshop fee', 250000,
+          'plink_X1', 'https://rzp.io/x1', '00000000-0000-0000-0000-00000000000a');
+select public.t_refused($$update public.custom_payment_links set amount_paise = 1000 where id = 'a0000000-0000-0000-0000-000000000001'$$,
+  'a custom link cannot be edited');
+select public.t_refused($$insert into public.custom_payments (link_id, client_id, amount_paise, reference, paid_at)
+  values ('a0000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 250000, 'pay_C1', now())$$,
+  'staff cannot insert custom payments directly');
+reset role;
+select public.t_refused($$insert into public.custom_payments (link_id, client_id, amount_paise, reference, paid_at)
+  values ('a0000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 250000, 'pay_C1', now())$$,
+  'a custom payment belongs to the link''s client');
+select public.t_refused($$insert into public.custom_payments (link_id, client_id, amount_paise, reference, paid_at)
+  values ('a0000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 250000, 'UTR-1', now())$$,
+  'a custom payment needs a Razorpay payment ID');
+insert into public.custom_payments (id, link_id, client_id, amount_paise, reference, paid_at)
+  values ('b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001',
+          '10000000-0000-0000-0000-000000000001', 250000, 'pay_C1', now());
+select public.t_refused($$insert into public.custom_payments (link_id, client_id, amount_paise, reference, paid_at)
+  values ('a0000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 250000, 'pay_C1', now())$$,
+  'a repeated Razorpay notification records one custom payment');
+select public.t_check((select status = 'paid' from public.custom_payment_links where id = 'a0000000-0000-0000-0000-000000000001'),
+  'the custom link turns Paid');
+select public.t_refused($$delete from public.custom_payment_links where id = 'a0000000-0000-0000-0000-000000000001'$$,
+  'a custom link cannot be deleted, even with full access');
+select public.t_refused($$delete from public.custom_payments where id = 'b0000000-0000-0000-0000-000000000001'$$,
+  'a custom payment cannot be deleted, even with full access');
+select public.t_check((select receipt_number > (select max(receipt_number) from public.payments)
+  from public.custom_payments where id = 'b0000000-0000-0000-0000-000000000001'),
+  'custom payments share the receipt number series');
+select public.t_refused($$update public.custom_payment_links set status = 'created' where id = 'a0000000-0000-0000-0000-000000000001'$$,
+  'a paid custom link cannot be reopened');
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+select public.t_refused($$update public.custom_payments set amount_paise = 1 where id = 'b0000000-0000-0000-0000-000000000001'$$,
+  'a custom payment cannot be edited');
+select public.t_refused($$insert into public.refunds (custom_payment_id, amount_paise, reason, refunded_at)
+  values ('b0000000-0000-0000-0000-000000000001', 250001, 'Too much', now())$$,
+  'a refund cannot be more than the custom payment');
+select public.t_refused($$insert into public.refunds (contract_id, custom_payment_id, amount_paise, reason, refunded_at)
+  values ('30000000-0000-0000-0000-000000000007', 'b0000000-0000-0000-0000-000000000001', 100, 'Both', now())$$,
+  'a refund is for a contract or a custom payment, not both');
+insert into public.refunds (custom_payment_id, amount_paise, reason, refunded_at)
+  values ('b0000000-0000-0000-0000-000000000001', 100000, 'Workshop cancelled', now());
+select public.t_refused($$update public.custom_payments set reversed_at = now(), reversal_reason = 'no' where id = 'b0000000-0000-0000-0000-000000000001'$$,
+  'reversing a custom payment needs a reason');
+update public.custom_payments set reversed_at = now(), reversed_by = '00000000-0000-0000-0000-00000000000a',
+  reversal_reason = 'Entered twice' where id = 'b0000000-0000-0000-0000-000000000001';
+reset role;
+select public.t_check((select reversed_at is not null from public.custom_payments where id = 'b0000000-0000-0000-0000-000000000001'),
+  'a custom payment can be reversed with a reason');
+set role anon;
+select public.t_refused($$select * from public.custom_payment_links$$, 'the public key cannot read custom links');
+reset role;
+
 \echo 'All schema rule checks passed.'

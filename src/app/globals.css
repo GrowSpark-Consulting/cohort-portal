@@ -30,3 +30,49 @@ body {
 :focus-visible {
   @apply outline-2 outline-offset-2 outline-brand-500;
 }
+
+/* Motion: page fade-in, skeleton shimmer, top progress bar. */
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@keyframes progress-grow {
+  0% { transform: scaleX(0); }
+  20% { transform: scaleX(0.3); }
+  60% { transform: scaleX(0.7); }
+  100% { transform: scaleX(0.9); }
+}
+
+.fade-in { animation: fade-in 220ms ease-out both; }
+/* Whatever is swapped in (a loading screen, then the page) fades in. */
+.page-fade > * { animation: fade-in 220ms ease-out both; }
+
+.skeleton {
+  background: linear-gradient(90deg, #ececeb 25%, #f6f6f5 50%, #ececeb 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+.nav-progress {
+  transform-origin: left;
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform 200ms ease-out, opacity 300ms ease-out 100ms;
+}
+[data-state="loading"] > .nav-progress {
+  opacity: 1;
+  animation: progress-grow 8s cubic-bezier(0.1, 0.6, 0.2, 1) forwards;
+}
+[data-state="done"] > .nav-progress {
+  opacity: 0;
+  transform: scaleX(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-in, .page-fade > *, .skeleton, [data-state="loading"] > .nav-progress { animation: none; }
+  .nav-progress { transition: none; }
+}

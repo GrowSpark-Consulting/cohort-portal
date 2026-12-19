@@ -24,6 +24,18 @@ async function linkContext(db: SupabaseClient, razorpayLinkId: string): Promise<
   return { link, clientId: due.contracts.client_id, contractId: due.contract_id };
 }
 
+export type CustomLinkRow = {
+  id: string;
+  client_id: string;
+  purpose: string;
+  amount_paise: number;
+  razorpay_link_id: string;
+  url: string;
+  status: string;
+  expires_at: string | null;
+  created_at: string;
+};
+
 export type RecordOutcome = { kind: "recorded"; paymentId: string } | { kind: "duplicate" } | { kind: "unknown_link" } | { kind: "failed"; error: string };
 
 /**
@@ -38,7 +50,7 @@ export async function recordRazorpayPayment(input: {
 }): Promise<RecordOutcome> {
   const db = createAdminClient();
   const ctx = await linkContext(db, input.razorpayLinkId);
-  if (!ctx) return { kind: "unknown_link" };
+  if (!ctx) return recordCustomPayment(db, input);
 
   const { data: before } = await db.rpc("due_outstanding", { p_due_id: ctx.link.due_id });
   const { data, error } = await db
@@ -79,6 +91,37 @@ export async function recordRazorpayPayment(input: {
   return { kind: "recorded", paymentId: data.id };
 }
 
+/** Records a payment made through a custom link, once per Razorpay payment ID. */
+async function recordCustomPayment(
+  db: SupabaseClient,
+  input: { razorpayLinkId: string; paymentId: string; amountPaise: number; paidAt: string },
+): Promise<RecordOutcome> {
+  const { data: link } = await db
+    .from("custom_payment_links")
+    .select("*")
+    .eq("razorpay_link_id", input.razorpayLinkId)
+    .maybeSingle<CustomLinkRow>();
+  if (!link) return { kind: "unknown_link" };
+  const { data, error } = await db
+    .from("custom_payments")
+    .insert({ link_id: link.id, client_id: link.client_id, amount_paise: input.amountPaise, reference: input.paymentId, paid_at: input.paidAt })
+    .select("id")
+    .single<{ id: string }>();
+  if (error) {
+    if (error.code === "23505") return { kind: "duplicate" };
+    console.error("Custom payment insert failed", error);
+    return { kind: "failed", error: error.message };
+  }
+  await logActivity(db, {
+    userId: null,
+    clientId: link.client_id,
+    action: "payment.custom_received",
+    details: { purpose: link.purpose, amount: formatPaise(input.amountPaise), reference: input.paymentId },
+  });
+  await emailReceipt(data.id);
+  return { kind: "recorded", paymentId: data.id };
+}
+
 /**
  * Brings a link up to date from Razorpay: records any captured payment and
  * copies a cancelled or expired status. Used when a webhook may have been missed.
@@ -96,13 +139,17 @@ export async function syncPaymentLink(razorpayLinkId: string): Promise<RazorpayL
     }
   }
   if (remote.status === "cancelled" || remote.status === "expired") {
-    await createAdminClient()
-      .from("payment_links")
-      .update({ status: remote.status })
-      .eq("razorpay_link_id", razorpayLinkId)
-      .eq("status", "created");
+    await closeLinkLocally(razorpayLinkId, remote.status);
   }
   return remote;
+}
+
+/** Copies a cancelled or expired status from Razorpay, for either kind of link. */
+export async function closeLinkLocally(razorpayLinkId: string, status: "cancelled" | "expired"): Promise<void> {
+  const db = createAdminClient();
+  for (const table of ["payment_links", "custom_payment_links"]) {
+    await db.from(table).update({ status }).eq("razorpay_link_id", razorpayLinkId).eq("status", "created");
+  }
 }
 
 /** Emails the receipt PDF to the client. Failures are logged, never thrown. */
@@ -117,8 +164,12 @@ export async function emailReceipt(paymentId: string): Promise<boolean> {
       text: [
         `Hi ${receipt.clientName.split(/\s+/)[0]},`,
         "",
-        `We received ${formatPaise(receipt.amountPaise)} towards your ${receipt.program} agreement. Thank you.`,
-        `Outstanding balance: ${formatPaise(receipt.balancePaise)}.`,
+        ...(receipt.kind === "custom"
+          ? [`We received ${formatPaise(receipt.amountPaise)} for ${receipt.purpose}. Thank you.`]
+          : [
+              `We received ${formatPaise(receipt.amountPaise)} towards your ${receipt.program} agreement. Thank you.`,
+              `Outstanding balance: ${formatPaise(receipt.balancePaise)}.`,
+            ]),
         "",
         "Your receipt is attached.",
         "",

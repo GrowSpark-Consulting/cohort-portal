@@ -63,6 +63,8 @@ export async function createPaymentLink(input: {
   description: string;
   customer: { name: string; email: string | null; phone: string | null };
   notes: Record<string, string>;
+  /** Unix seconds; Razorpay needs it at least 15 minutes ahead. */
+  expireBy?: number;
 }): Promise<RazorpayLink> {
   const contact = input.customer.phone?.replace(/[^\d+]/g, "") || undefined;
   return call<RazorpayLink>("POST", "/payment_links", {
@@ -77,6 +79,7 @@ export async function createPaymentLink(input: {
     notify: { sms: false, email: false },
     reminder_enable: false,
     notes: input.notes,
+    ...(input.expireBy ? { expire_by: input.expireBy } : {}),
   });
 }
 

@@ -25,7 +25,7 @@ export default async function StaffLayout({ children }: LayoutProps<"/">) {
           </form>
         </div>
       </aside>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 md:px-8 md:py-10">{children}</main>
+      <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 py-6 md:px-8 md:py-10">{children}</main>
     </div>
   );
 }

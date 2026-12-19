@@ -13,7 +13,12 @@ union all select 'dues total (paise)', coalesce(sum(amount_paise), 0)::text from
 union all select 'payments', count(*)::text from public.payments
 union all select 'payments received (paise)', coalesce(sum(amount_paise), 0)::text from public.payments where reversed_at is null
 union all select 'payments reversed', count(*)::text from public.payments where reversed_at is not null
-union all select 'last receipt number', coalesce(max(receipt_number), 0)::text from public.payments
+union all select 'custom links', count(*)::text from public.custom_payment_links
+union all select 'custom payments', count(*)::text from public.custom_payments
+union all select 'custom payments received (paise)', coalesce(sum(amount_paise), 0)::text from public.custom_payments where reversed_at is null
+union all select 'last receipt number', greatest(
+  coalesce((select max(receipt_number) from public.payments), 0),
+  coalesce((select max(receipt_number) from public.custom_payments), 0))::text
 union all select 'refunds (paise)', coalesce(sum(amount_paise), 0)::text from public.refunds
 union all select 'activity entries', count(*)::text from public.activity_log
 union all select 'stored files', count(*)::text from storage.objects where bucket_id = 'client-files';

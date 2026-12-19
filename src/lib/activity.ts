@@ -84,6 +84,16 @@ export function describeActivity(action: string, details: Record<string, unknown
       return `Payment of ${d("amount")} reversed: ${d("reason")}`;
     case "refund.recorded":
       return `Refund recorded: ${d("amount")} (${d("reason")})`;
+    case "payment_link.custom_created":
+      return `Custom payment link created: ${d("purpose")} (${d("amount")})`;
+    case "payment_link.custom_cancelled":
+      return `Custom payment link cancelled: ${d("purpose")} (${d("amount")})`;
+    case "payment.custom_received":
+      return `Razorpay payment received for ${d("purpose")}: ${d("amount")}`;
+    case "payment.custom_reversed":
+      return `Payment for ${d("purpose")} (${d("amount")}) reversed: ${d("reason")}`;
+    case "refund.custom_recorded":
+      return `Refund recorded for ${d("purpose")}: ${d("amount")} (${d("reason")})`;
     case "due.added":
       return "Next month's due added";
     case "due.cancelled":

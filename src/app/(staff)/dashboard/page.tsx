@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { todayIST } from "@/lib/client-status";
 import { formatDateIST, formatPaise } from "@/lib/format";
-import { buildDashboard, type DashDue, type DashRefund, type DueLine } from "@/lib/dashboard";
+import { buildDashboard, type DashCustomPayment, type DashDue, type DashRefund, type DueLine } from "@/lib/dashboard";
 import type { PaymentInput } from "@/lib/payments/summary";
 
 export const metadata = { title: "Dashboard" };
@@ -59,7 +59,7 @@ export default async function DashboardPage() {
   const db = await createClient();
   const today = todayIST();
 
-  const [{ data: contracts }, { data: dues }, { data: payments }, { data: refunds }, awaitingDetails, unverifiedDocs, { data: agreementLinks }] = await Promise.all([
+  const [{ data: contracts }, { data: dues }, { data: payments }, { data: refunds }, awaitingDetails, unverifiedDocs, { data: agreementLinks }, { data: customPayments }] = await Promise.all([
     db.from("contracts").select("id, client_id, program, status, money_back, clients(full_name)").returns<ContractRow[]>(),
     db.from("dues").select("id, contract_id, number, amount_paise, due_date, status").returns<DashDue[]>(),
     db.from("payments").select("id, due_id, amount_paise, paid_at, reversed_at, created_at").returns<PaymentInput[]>(),
@@ -67,6 +67,7 @@ export default async function DashboardPage() {
     db.from("clients").select("id", { count: "exact", head: true }).is("details_submitted_at", null),
     db.from("documents").select("id", { count: "exact", head: true }).is("verified_at", null),
     db.from("access_links").select("contract_id").eq("purpose", "agreement").is("revoked_at", null).gt("expires_at", new Date().toISOString()).returns<Array<{ contract_id: string }>>(),
+    db.from("custom_payments").select("amount_paise, paid_at, reversed_at").returns<DashCustomPayment[]>(),
   ]);
 
   const d = buildDashboard({
@@ -74,6 +75,7 @@ export default async function DashboardPage() {
     dues: dues ?? [],
     payments: payments ?? [],
     refunds: refunds ?? [],
+    customPayments: customPayments ?? [],
     today,
   });
 
@@ -99,7 +101,7 @@ export default async function DashboardPage() {
         <MoneyTile
           label={`Collected in ${monthName}`}
           value={formatPaise(d.collectedThisMonthPaise)}
-          note={`${d.paymentsThisMonth} ${d.paymentsThisMonth === 1 ? "payment" : "payments"}${d.refundedThisMonthPaise ? ` · ${formatPaise(d.refundedThisMonthPaise)} refunded` : ""}`}
+          note={`${d.paymentsThisMonth} ${d.paymentsThisMonth === 1 ? "payment" : "payments"}${d.customThisMonthPaise ? ` · ${formatPaise(d.customThisMonthPaise)} via custom links` : ""}${d.refundedThisMonthPaise ? ` · ${formatPaise(d.refundedThisMonthPaise)} refunded` : ""}`}
         />
         <MoneyTile label="Due in the next 30 days" value={formatPaise(d.dueNext30Paise)} note={`${d.dueNext30.length} ${d.dueNext30.length === 1 ? "due" : "dues"}`} />
         <MoneyTile

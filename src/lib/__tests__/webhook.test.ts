@@ -6,7 +6,7 @@ vi.mock("server-only", () => ({}));
 const events = new Map<string, { id: string; processed_at: string | null }>();
 const recordRazorpayPayment = vi.fn(async () => ({ kind: "recorded", paymentId: "p1" }));
 
-vi.mock("@/lib/payments/record", () => ({ recordRazorpayPayment }));
+vi.mock("@/lib/payments/record", () => ({ recordRazorpayPayment, closeLinkLocally: vi.fn(async () => undefined) }));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     from: (table: string) => {

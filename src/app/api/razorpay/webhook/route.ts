@@ -1,6 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { paidLinkFromEvent, verifyWebhookSignature, type WebhookEvent } from "@/lib/razorpay";
-import { recordRazorpayPayment } from "@/lib/payments/record";
+import { closeLinkLocally, recordRazorpayPayment } from "@/lib/payments/record";
 
 /**
  * Razorpay payment notifications. Steps: check the signature on the raw body;
@@ -48,13 +48,7 @@ export async function POST(request: Request) {
     if (outcome.kind === "unknown_link") console.warn("Razorpay payment for a link the portal does not know", paid.linkId);
   } else if (event.event === "payment_link.cancelled" || event.event === "payment_link.expired") {
     const linkId = event.payload?.payment_link?.entity?.id;
-    if (linkId) {
-      await db
-        .from("payment_links")
-        .update({ status: event.event === "payment_link.cancelled" ? "cancelled" : "expired" })
-        .eq("razorpay_link_id", linkId)
-        .eq("status", "created");
-    }
+    if (linkId) await closeLinkLocally(linkId, event.event === "payment_link.cancelled" ? "cancelled" : "expired");
   }
 
   if (row) await db.from("webhook_events").update({ processed_at: new Date().toISOString() }).eq("id", row.id);

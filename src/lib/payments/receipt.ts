@@ -10,6 +10,10 @@ export { METHOD_LABELS } from "./method-labels";
 import { METHOD_LABELS } from "./method-labels";
 
 export type ReceiptData = {
+  /** A payment on a contract due, or one made through a custom link. */
+  kind: "contract" | "custom";
+  /** What a custom payment was for. */
+  purpose: string | null;
   receiptNo: string;
   company: { legal_name: string; address: string | null; email: string | null; phone: string | null; gstin: string | null };
   clientName: string;
@@ -41,7 +45,7 @@ type PaymentRow = PaymentInput & {
 export async function loadReceipt(db: SupabaseClient, paymentId: string): Promise<ReceiptData | null> {
   if (!/^[0-9a-f-]{36}$/.test(paymentId)) return null;
   const { data: payment } = await db.from("payments").select("*").eq("id", paymentId).maybeSingle<PaymentRow>();
-  if (!payment) return null;
+  if (!payment) return loadCustomReceipt(db, paymentId);
   const { data: due } = await db.from("dues").select("id, contract_id, number, due_date").eq("id", payment.due_id).single<{ id: string; contract_id: string; number: number; due_date: string }>();
   if (!due) return null;
   const [{ data: contract }, { data: dues }, { data: company }] = await Promise.all([
@@ -61,6 +65,8 @@ export async function loadReceipt(db: SupabaseClient, paymentId: string): Promis
     .returns<PaymentInput[]>();
   const total = dues.filter((d) => d.status !== "cancelled").reduce((t, d) => t + Number(d.amount_paise), 0);
   return {
+    kind: "contract",
+    purpose: null,
     receiptNo: receiptLabel(payment.receipt_number),
     company: company ?? { legal_name: "Grow Spark Consulting", address: null, email: null, phone: null, gstin: null },
     clientName: contract.clients?.full_name ?? "",
@@ -79,6 +85,55 @@ export async function loadReceipt(db: SupabaseClient, paymentId: string): Promis
     totalPaise: total,
     balancePaise: balanceAfterPayment(dues, payments ?? [], payment.id),
     reversed: payment.reversed_at ? { at: payment.reversed_at, reason: payment.reversal_reason ?? "" } : null,
+  };
+}
+
+type CustomPaymentRow = {
+  id: string;
+  client_id: string;
+  amount_paise: number;
+  reference: string;
+  receipt_number: number;
+  paid_at: string;
+  reversed_at: string | null;
+  reversal_reason: string | null;
+  custom_payment_links: { purpose: string } | null;
+  clients: { full_name: string; email: string | null } | null;
+};
+
+async function loadCustomReceipt(db: SupabaseClient, paymentId: string): Promise<ReceiptData | null> {
+  const { data: p } = await db
+    .from("custom_payments")
+    .select("id, client_id, amount_paise, reference, receipt_number, paid_at, reversed_at, reversal_reason, custom_payment_links(purpose), clients(full_name, email)")
+    .eq("id", paymentId)
+    .maybeSingle<CustomPaymentRow>();
+  if (!p) return null;
+  const [{ data: company }, { data: business }] = await Promise.all([
+    db.from("business_settings").select("legal_name, address, email, phone, gstin").single<ReceiptData["company"]>(),
+    db.from("businesses").select("name").eq("client_id", p.client_id).order("created_at").limit(1).maybeSingle<{ name: string }>(),
+  ]);
+  const amount = Number(p.amount_paise);
+  return {
+    kind: "custom",
+    purpose: p.custom_payment_links?.purpose ?? "Payment",
+    receiptNo: receiptLabel(p.receipt_number),
+    company: company ?? { legal_name: "Grow Spark Consulting", address: null, email: null, phone: null, gstin: null },
+    clientName: p.clients?.full_name ?? "",
+    clientId: p.client_id,
+    clientEmail: p.clients?.email ?? null,
+    businessName: business?.name ?? "",
+    contractRef: "",
+    contractId: "",
+    program: "",
+    dueNumber: 0,
+    dueDate: "",
+    amountPaise: amount,
+    method: "razorpay",
+    reference: p.reference,
+    paidAt: p.paid_at,
+    totalPaise: amount,
+    balancePaise: 0,
+    reversed: p.reversed_at ? { at: p.reversed_at, reason: p.reversal_reason ?? "" } : null,
   };
 }
 
@@ -141,8 +196,12 @@ export async function renderReceiptPdf(r: ReceiptData): Promise<Uint8Array> {
   pair("Received from", r.clientName, M);
   pair("Business", r.businessName, M + W / 2);
   y -= 36;
-  pair("Agreement", `${r.program} (${r.contractRef})`, M);
-  pair("For", `Due ${r.dueNumber}, due on ${formatDateIST(r.dueDate)}`, M + W / 2);
+  if (r.kind === "custom") {
+    pair("For", r.purpose ?? "Payment", M);
+  } else {
+    pair("Agreement", `${r.program} (${r.contractRef})`, M);
+    pair("For", `Due ${r.dueNumber}, due on ${formatDateIST(r.dueDate)}`, M + W / 2);
+  }
   y -= 36;
   pair("Payment method", METHOD_LABELS[r.method] ?? r.method, M);
   pair(r.method === "razorpay" ? "Razorpay payment ID" : "UTR / reference", r.reference ?? "-", M + W / 2);
@@ -161,9 +220,11 @@ export async function renderReceiptPdf(r: ReceiptData): Promise<Uint8Array> {
     rule();
     y -= 14;
   };
-  row("Total fee under this agreement", formatPaise(r.totalPaise));
-  row("Paid to date, including this payment", formatPaise(r.totalPaise - r.balancePaise));
-  row("Outstanding balance", formatPaise(r.balancePaise), true);
+  if (r.kind === "contract") {
+    row("Total fee under this agreement", formatPaise(r.totalPaise));
+    row("Paid to date, including this payment", formatPaise(r.totalPaise - r.balancePaise));
+    row("Outstanding balance", formatPaise(r.balancePaise), true);
+  }
 
   y -= 16;
   for (const line of [
@@ -174,7 +235,7 @@ export async function renderReceiptPdf(r: ReceiptData): Promise<Uint8Array> {
     y -= 13;
   }
 
-  page.drawText(pdfSafe(`${r.receiptNo}  -  ${r.contractRef}`), { x: M, y: 30, size: 8, font: regular, color: MUTED });
+  page.drawText(pdfSafe(r.kind === "custom" ? r.receiptNo : `${r.receiptNo}  -  ${r.contractRef}`), { x: M, y: 30, size: 8, font: regular, color: MUTED });
   return doc.save();
 }
 

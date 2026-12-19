@@ -10,8 +10,8 @@ export function ClientShell({ children }: { children: ReactNode }) {
           <span className="font-semibold tracking-tight">Grow Spark Consulting</span>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-xl flex-1 px-5 py-8 sm:my-8 sm:rounded-2xl sm:border sm:border-stone-200 sm:bg-white sm:px-8 sm:shadow-sm">
-        {children}
+      <main className="mx-auto w-full min-w-0 max-w-xl flex-1 px-5 py-8 sm:my-8 sm:rounded-2xl sm:border sm:border-stone-200 sm:bg-white sm:px-8 sm:shadow-sm">
+        <div className="fade-in">{children}</div>
       </main>
       <footer className="px-5 py-6 text-center text-xs text-stone-400">This is a private link. Please don&apos;t share it.</footer>
     </div>

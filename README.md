@@ -73,6 +73,14 @@ The full database schema for all four steps is already in place, so later steps 
   - `scripts/verify-totals.sql` gives totals to compare after a restore.
   - The restore steps are in [docs/LAUNCH.md](docs/LAUNCH.md).
 
+## Custom payment links
+
+- **Payments tab → Custom payment links → New payment link**: a Razorpay link for any amount and purpose (a workshop, an extra session), for any client, with or without an agreement. Choose when it expires (1–30 days, or never).
+- Payments arrive through the same webhook, once per Razorpay payment ID. Each gets the next receipt number and an emailed receipt showing the purpose.
+- Open links can be copied, checked with Razorpay, or cancelled. Payments can be reversed with a reason, and refunds made in Razorpay are recorded against the payment.
+- They count in the dashboard's "Collected this month". They are kept apart from contract dues, so the contract rules (no link before acceptance, dues follow payments) are unchanged.
+- Needs the migration `supabase/migrations/20261223000000_custom_payment_links.sql`.
+
 ## Rules enforced by the database
 
 These hold even if someone bypasses the screens. They are covered by `npm run test:db`:

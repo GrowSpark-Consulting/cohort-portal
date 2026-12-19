@@ -63,3 +63,25 @@ describe("dashboard", () => {
     expect(addDays("2027-02-20", 10)).toBe("2027-03-02");
   });
 });
+
+describe("custom payment links on the dashboard", () => {
+  test("adds unreversed custom payments of this month to the collected total", () => {
+    const d = buildDashboard({
+      contracts: [],
+      dues: [],
+      payments: [],
+      refunds: [{ contract_id: null, amount_paise: 50000, refunded_at: "2026-12-10T06:00:00Z" }],
+      customPayments: [
+        { amount_paise: 250000, paid_at: "2026-12-05T06:00:00Z", reversed_at: null },
+        { amount_paise: 100000, paid_at: "2026-12-06T06:00:00Z", reversed_at: "2026-12-07T06:00:00Z" },
+        { amount_paise: 70000, paid_at: "2026-11-30T06:00:00Z", reversed_at: null },
+      ],
+      today: "2026-12-19",
+    });
+    expect(d.collectedThisMonthPaise).toBe(250000);
+    expect(d.customThisMonthPaise).toBe(250000);
+    expect(d.paymentsThisMonth).toBe(1);
+    expect(d.refundedThisMonthPaise).toBe(50000);
+    expect(d.moneyBack.receivedPaise).toBe(0);
+  });
+});

@@ -1,8 +1,9 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { Badge, ButtonLink, Card, cx, DefinitionList, EmptyState, PageHeader } from "@/components/ui";
+import { Badge, ButtonLink, Card, CardSkeleton, cx, DefinitionList, EmptyState, PageHeader } from "@/components/ui";
 import { formatDateIST, formatDateTimeIST, formatPaise } from "@/lib/format";
 import { describeActivity } from "@/lib/activity";
 import { isLinkUsable } from "@/lib/links";
@@ -243,7 +244,11 @@ export default async function ClientProfilePage({ params, searchParams }: PagePr
         </div>
       )}
 
-      {tab === "payments" && <PaymentsTab clientId={id} isAdmin={isAdmin} names={names} />}
+      {tab === "payments" && (
+        <Suspense fallback={<div className="space-y-4"><CardSkeleton lines={4} /><CardSkeleton /></div>}>
+          <PaymentsTab clientId={id} isAdmin={isAdmin} names={names} />
+        </Suspense>
+      )}
 
       {tab === "activity" &&
         ((activity ?? []).length === 0 ? (
