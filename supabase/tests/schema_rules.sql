@@ -127,6 +127,7 @@ insert into public.contracts (id, client_id, business_id, program, total_fee_pai
    '20000000-0000-0000-0000-000000000001', '12-month cohort', 12000000);
 insert into public.dues (id, contract_id, number, amount_paise, due_date) values
   ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000002', 1, 12000000, '2027-01-01');
+update public.contracts set status = 'accepted' where id = '30000000-0000-0000-0000-000000000002';
 insert into public.payments (id, due_id, amount_paise, method, reference, paid_at) values
   ('50000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 12000000, 'razorpay', 'pay_123', now());
 select public.t_refused($$insert into public.payments (due_id, amount_paise, method, reference, paid_at)
@@ -267,5 +268,120 @@ select public.t_refused($$update public.dues set amount_paise = 1 where contract
   'dues of an accepted contract cannot change');
 update public.dues set status = 'paid' where contract_id = '30000000-0000-0000-0000-000000000003' and number = 1;
 select public.t_check(true, 'due status can still change after acceptance');
+
+
+-- ---------------------------------------------------------------------------
+-- Step 3: payments
+-- ---------------------------------------------------------------------------
+
+-- 20. No payment link or payment before acceptance.
+insert into public.contracts (id, client_id, business_id, program, total_fee_paise) values
+  ('30000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000001',
+   '20000000-0000-0000-0000-000000000001', '12-month cohort', 5000000);
+insert into public.dues (id, contract_id, number, amount_paise, due_date) values
+  ('40000000-0000-0000-0000-000000000005', '30000000-0000-0000-0000-000000000005', 1, 5000000, '2027-01-01');
+update public.contracts set status = 'sent' where id = '30000000-0000-0000-0000-000000000005';
+select public.t_refused($$insert into public.payment_links (due_id, razorpay_link_id, url)
+  values ('40000000-0000-0000-0000-000000000005', 'plink_x', 'https://rzp.io/i/x')$$,
+  'no payment link before the client accepts');
+select public.t_refused($$insert into public.payments (due_id, amount_paise, method, reference, paid_at)
+  values ('40000000-0000-0000-0000-000000000005', 100, 'upi', 'UTR1', now())$$,
+  'no payment before the client accepts');
+
+-- 21. A manual payment needs the open Razorpay link cancelled first.
+select public.t_check((select status = 'pending' from public.dues where id = '40000000-0000-0000-0000-000000000001'),
+  'a reversed payment leaves the due pending');
+select public.t_refused($$insert into public.payments (due_id, amount_paise, method, reference, paid_at)
+  values ('40000000-0000-0000-0000-000000000001', 100, 'upi', 'UTR1', now())$$,
+  'manual payment refused while a Razorpay link is open');
+update public.payment_links set status = 'cancelled' where razorpay_link_id = 'plink_1';
+select public.t_refused($$update public.payment_links set status = 'created' where razorpay_link_id = 'plink_1'$$,
+  'a cancelled link cannot be reopened');
+select public.t_refused($$update public.payment_links set url = 'https://evil.example' where razorpay_link_id = 'plink_1'$$,
+  'a payment link cannot be edited');
+select public.t_refused($$delete from public.payment_links$$, 'payment links cannot be deleted');
+select public.t_refused($$insert into public.payments (due_id, amount_paise, method, reference, paid_at)
+  values ('40000000-0000-0000-0000-000000000001', 12000001, 'upi', 'UTR1', now())$$,
+  'manual payment cannot exceed what is left');
+select public.t_refused($$insert into public.payments (due_id, amount_paise, method, reference, paid_at)
+  values ('40000000-0000-0000-0000-000000000001', 100, 'upi', 'UTR1', now() + interval '1 day')$$,
+  'payment date cannot be in the future');
+insert into public.payments (due_id, amount_paise, method, reference, paid_at)
+  values ('40000000-0000-0000-0000-000000000001', 2000000, 'upi', 'UTR1', now() - interval '1 day');
+select public.t_check((select status = 'pending' from public.dues where id = '40000000-0000-0000-0000-000000000001'),
+  'a part payment leaves the due pending');
+select public.t_check((select status = 'active' from public.contracts where id = '30000000-0000-0000-0000-000000000002'),
+  'the first payment makes the contract Active');
+insert into public.payments (id, due_id, amount_paise, method, reference, paid_at)
+  values ('50000000-0000-0000-0000-000000000003', '40000000-0000-0000-0000-000000000001', 10000000, 'bank_transfer', 'UTR2', now());
+select public.t_check((select status = 'paid' from public.dues where id = '40000000-0000-0000-0000-000000000001'),
+  'payments covering the due mark it Paid');
+select public.t_refused($$insert into public.payment_links (due_id, razorpay_link_id, url)
+  values ('40000000-0000-0000-0000-000000000001', 'plink_3', 'https://rzp.io/i/3')$$,
+  'no payment link for a paid due');
+select public.t_check((select count(distinct receipt_number) = count(*) and bool_and(receipt_number is not null) from public.payments),
+  'every payment gets its own receipt number');
+
+-- 22. Reversing a payment puts the due back to Pending.
+update public.payments set reversed_at = now(), reversal_reason = 'Wrong client'
+  where id = '50000000-0000-0000-0000-000000000003';
+select public.t_check((select status = 'pending' from public.dues where id = '40000000-0000-0000-0000-000000000001'),
+  'reversal puts the due back to Pending');
+
+-- 23. Razorpay payments are recorded through their link, which then closes.
+insert into public.payment_links (id, due_id, razorpay_link_id, url) values
+  ('80000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'plink_4', 'https://rzp.io/i/4');
+select public.t_refused($$insert into public.payments (due_id, amount_paise, method, reference, paid_at, payment_link_id)
+  values ('40000000-0000-0000-0000-000000000001', 10000000, 'razorpay', null, now(), '80000000-0000-0000-0000-000000000001')$$,
+  'a Razorpay payment needs its payment ID');
+insert into public.payments (due_id, amount_paise, method, reference, paid_at, payment_link_id)
+  values ('40000000-0000-0000-0000-000000000001', 10000000, 'razorpay', 'pay_456', now(), '80000000-0000-0000-0000-000000000001');
+select public.t_check((select status = 'paid' from public.payment_links where id = '80000000-0000-0000-0000-000000000001'),
+  'the paid link is closed');
+select public.t_check((select status = 'paid' from public.dues where id = '40000000-0000-0000-0000-000000000001'),
+  'the Razorpay payment settles the due');
+select public.t_refused($$insert into public.payments (due_id, amount_paise, method, reference, paid_at)
+  values ('40000000-0000-0000-0000-000000000001', 10000000, 'razorpay', 'pay_456', now())$$,
+  'a repeated Razorpay notification records one payment');
+
+-- 24. Refunds never exceed what was paid, and are permanent.
+select public.t_refused($$insert into public.refunds (contract_id, amount_paise, reason, refunded_at)
+  values ('30000000-0000-0000-0000-000000000002', 12000001, 'Too much', now())$$,
+  'refund cannot exceed payments received');
+insert into public.refunds (contract_id, amount_paise, reason, refunded_at)
+  values ('30000000-0000-0000-0000-000000000002', 1000000, 'Goodwill', now());
+select public.t_refused($$update public.refunds set amount_paise = 1$$, 'refunds cannot be edited');
+select public.t_refused($$delete from public.refunds$$, 'refunds cannot be deleted');
+
+-- 25. Staff cannot set a due's status by hand, or delete a due with payments.
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+select public.t_refused($$update public.dues set status = 'paid' where id = '40000000-0000-0000-0000-000000000005'$$,
+  'staff cannot mark a due paid by hand');
+reset role;
+
+-- 26. Open-ended monthly plans get their next month's due, and nothing else.
+insert into public.contracts (id, client_id, business_id, program, plan_type, monthly_fee_paise) values
+  ('30000000-0000-0000-0000-000000000006', '10000000-0000-0000-0000-000000000001',
+   '20000000-0000-0000-0000-000000000001', 'Monthly consulting', 'monthly', 2500000);
+insert into public.dues (contract_id, number, amount_paise, due_date) values
+  ('30000000-0000-0000-0000-000000000006', 1, 2500000, '2027-01-31');
+update public.contracts set status = 'accepted' where id = '30000000-0000-0000-0000-000000000006';
+select public.t_refused($$insert into public.dues (contract_id, number, amount_paise, due_date)
+  values ('30000000-0000-0000-0000-000000000006', 2, 9999999, '2027-02-28')$$,
+  'a monthly due at another amount is refused');
+select public.t_act_as('00000000-0000-0000-0000-00000000000b', 'aal2');
+set role authenticated;
+select public.t_refused($$select public.add_next_monthly_due('30000000-0000-0000-0000-000000000006')$$,
+  'the approver cannot add dues');
+reset role;
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+select public.add_next_monthly_due('30000000-0000-0000-0000-000000000006');
+reset role;
+select public.t_check((select amount_paise = 2500000 and due_date = '2027-02-28' from public.dues
+  where contract_id = '30000000-0000-0000-0000-000000000006' and number = 2), 'next monthly due added at the agreed fee');
+select public.t_refused($$select public.add_next_monthly_due('30000000-0000-0000-0000-000000000001')$$,
+  'no extra dues on a fixed-fee contract');
 
 \echo 'All schema rule checks passed.'

@@ -6,6 +6,8 @@ import { acceptanceStatements } from "@/lib/contracts/statements";
 import { todayIST } from "@/lib/client-status";
 import { formatDateIST, formatDateTimeIST } from "@/lib/format";
 import { AcceptForm } from "./accept-form";
+import { ClientPayments } from "./client-payments";
+import { clientPayments } from "@/lib/payments/client-view";
 
 export async function AgreementPage({ token, resolved, contactName }: { token: string; resolved: ResolvedLink; contactName: string }) {
   const b = await contractForLink(resolved);
@@ -13,6 +15,7 @@ export async function AgreementPage({ token, resolved, contactName }: { token: s
   const pdfHref = `/d/${token}/agreement.pdf`;
 
   if (b?.acceptance && isAcceptedStatus(b.contract.status)) {
+    const money = await clientPayments(b.contract.id);
     return (
       <>
         <p className="text-sm text-stone-500">Hi {firstName},</p>
@@ -20,12 +23,9 @@ export async function AgreementPage({ token, resolved, contactName }: { token: s
         <p className="mt-2 text-stone-600">
           You accepted the agreement on {formatDateTimeIST(b.acceptance.accepted_at)}. A copy of the signed PDF has been emailed to you.
         </p>
-        <a
-          href={pdfHref}
-          className="mt-6 inline-flex h-11 items-center rounded-xl bg-brand-700 px-5 font-medium text-white hover:bg-brand-800"
-        >
-          Download signed agreement (PDF)
-        </a>
+        <div className="mt-8">
+          <ClientPayments token={token} data={money} contactName={contactName} />
+        </div>
       </>
     );
   }
@@ -65,6 +65,32 @@ export async function AgreementPage({ token, resolved, contactName }: { token: s
           businessName={b.business.name}
         />
       </section>
+    </>
+  );
+}
+
+/** The client's payments page: dues, Pay now, receipts and the signed agreement. */
+export async function PaymentsPage({ token, resolved, contactName }: { token: string; resolved: ResolvedLink; contactName: string }) {
+  const b = await contractForLink(resolved);
+  if (!b || !b.acceptance || !isAcceptedStatus(b.contract.status)) {
+    return (
+      <>
+        <h1 className="text-xl font-semibold">This page is not available</h1>
+        <p className="mt-2 text-stone-600">Please ask {contactName} for a new link.</p>
+      </>
+    );
+  }
+  const money = await clientPayments(b.contract.id);
+  return (
+    <>
+      <p className="text-sm text-stone-500">Hi {resolved.client.full_name.split(/\s+/)[0]},</p>
+      <h1 className="mt-1 text-2xl font-semibold tracking-tight">Your payments</h1>
+      <p className="mt-2 text-stone-600">
+        {b.contract.program} for {b.business.name}. This link works until {formatDateIST(resolved.link.expires_at)}.
+      </p>
+      <div className="mt-6">
+        <ClientPayments token={token} data={money} contactName={contactName} />
+      </div>
     </>
   );
 }

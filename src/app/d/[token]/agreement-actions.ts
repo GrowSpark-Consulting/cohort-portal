@@ -17,6 +17,8 @@ import { canSendOtp, generateOtp, hashOtp, normaliseOtp, OTP_LIFETIME_MS, OTP_MA
 import { sendEmail } from "@/lib/email";
 import { logActivity } from "@/lib/activity";
 import { FILES_BUCKET } from "@/lib/storage";
+import { razorpayMode } from "@/lib/razorpay";
+import { openFirstPaymentLink } from "@/lib/payments/record";
 
 const EXPIRED = "This link has expired or been cancelled. Please ask Grow Spark for a new link.";
 const CHANGED = "This agreement is being updated by Grow Spark. Please wait for a new link.";
@@ -203,6 +205,9 @@ export async function acceptAgreement(token: string, input: AcceptInput): Promis
     action: "contract.accepted",
     details: { contract_id: b.contract.id, pdf_sha256: sha256 },
   });
+
+  // Payment opens immediately after acceptance.
+  if (razorpayMode() !== "off") await openFirstPaymentLink(b.contract.id);
 
   // Email the locked PDF to the client and to both staff accounts.
   const { data: staff } = await db.from("users").select("email").returns<Array<{ email: string }>>();

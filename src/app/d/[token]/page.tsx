@@ -5,7 +5,7 @@ import { ClientShell } from "./client-shell";
 import { DataNotice } from "./data-notice";
 import { DetailsForm } from "./details-form";
 import { UploadList } from "./upload-list";
-import { AgreementPage } from "./agreement-page";
+import { AgreementPage, PaymentsPage } from "./agreement-page";
 
 export const metadata: Metadata = {
   title: "Grow Spark Consulting",
@@ -38,12 +38,10 @@ export default async function ClientLinkPage({ params }: PageProps<"/d/[token]">
       </ClientShell>
     );
   }
-  if (resolved.link.purpose !== "details") {
-    // Payment links arrive in step 3.
+  if (resolved.link.purpose === "payments") {
     return (
       <ClientShell>
-        <h1 className="text-xl font-semibold">This page is not ready yet</h1>
-        <p className="mt-2 text-stone-600">Please ask {contact.name} for help.</p>
+        <PaymentsPage token={token} resolved={resolved} contactName={contact.name} />
       </ClientShell>
     );
   }

@@ -3,9 +3,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { loadContract, type ContractBundle } from "@/lib/contracts/load";
 import type { ResolvedLink } from "@/lib/client-link";
 
-/** The contract an agreement link points at, read with the server's own access. */
+/** The contract an agreement or payments link points at, read with the server's own access. */
 export async function contractForLink(resolved: ResolvedLink): Promise<ContractBundle | null> {
-  if (resolved.link.purpose !== "agreement" || !resolved.link.contract_id) return null;
+  if (resolved.link.purpose === "details" || !resolved.link.contract_id) return null;
   const b = await loadContract(createAdminClient(), resolved.link.contract_id);
   if (!b || b.contract.client_id !== resolved.client.id) return null;
   return b;

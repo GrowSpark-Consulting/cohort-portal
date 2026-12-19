@@ -9,7 +9,7 @@ Next.js on Vercel, Supabase (Postgres, staff login with 2FA, private file storag
 | --- | --- | --- |
 | 1. Records | Staff login with 2FA, clients, businesses, documents, client details link | **Built** |
 | 2. Contracts | Templates, contract builder, approval, OTP acceptance, locked PDF | **Built** (templates need the real clauses) |
-| 3. Payments | Dues, Razorpay (test mode), manual payments, receipts | Schema only |
+| 3. Payments | Dues, Razorpay (test mode), manual payments, receipts | **Built** (needs Razorpay test keys) |
 | 4. Launch | Dashboard money figures, import of 3 clients, backups, live keys | Not started |
 
 The full database schema for all four steps is already in place, so later steps add code, not table changes.
@@ -18,7 +18,7 @@ The full database schema for all four steps is already in place, so later steps 
 
 - **Staff sign-in**: email and password, then an authenticator app code. A session without 2FA sees no data: the database checks it, not only the screens. There is no public sign-up.
 - **Clients**: search; filter by status, program and overdue; add a client.
-- **Client profile**: Owner, Business, Contracts, Documents and Activity tabs. Payments shows a placeholder until step 3.
+- **Client profile**: Owner, Business, Contracts, Documents, Payments and Activity tabs.
 - **Details link**: Raja creates a private link (256-bit random token, only its SHA-256 hash is stored). It expires after 14 days, can be cancelled, and creating a new one cancels the old one. **Copy WhatsApp message** gives ready-to-send text. The link is shown once.
 - **Client details page** (`/d/<token>`, built for phones): the data notice comes first and nothing is collected until the client agrees. Then the client confirms owner and business details and their signing authority, and uploads PAN and business documents. It warns against uploading Aadhaar and never shows files uploaded earlier. An expired or cancelled link shows no client data.
 - **Documents**: PDF, JPG or PNG up to 10 MB. Files go straight from the browser to private storage through a one-time signed URL, then the server checks the file's real type from its first bytes. Staff open files through links that expire in 2 minutes, and mark documents verified.
@@ -36,7 +36,20 @@ The full database schema for all four steps is already in place, so later steps 
 - **Client acceptance** (`/d/<token>`): the client reads the agreement on the page (PDF download available), ticks each statement (payment schedule, early exit, money-back only when on, personal data, full agreement), types their full name, and enters a 6-digit code emailed to them (10 minutes, 5 tries, at most one code a minute and five an hour).
 - **Locked PDF**: on acceptance the server builds the PDF with an acceptance page (typed name, statements, OTP time, IST date and time, IP, browser, template version, Pragadheesh's approval with name and time, terms fingerprint), stores it privately with its SHA-256, and emails it to the client and both staff. The database refuses acceptance unless the contract is Sent, the latest approval matches the terms exactly, and the link is still open.
 - **After acceptance**: the contract cannot be edited; a change is an **amendment** (a new contract linked to the original) that goes through approval and acceptance again. Raja closes a contract as Completed or Ended early with a date and reason.
-- Opening the first payment link after acceptance arrives with step 3.
+- On acceptance, the first due's Razorpay link opens automatically (when Razorpay is set up), and the client's page shows **Pay now**.
+
+## What step 3 does
+
+- **Payments tab** (client profile): per accepted contract, the dues with what is left, overdue days, and how late each was settled (over 15 days is flagged on money-back contracts). Totals for dues, paid, outstanding and refunded.
+- **Razorpay links**: **Create link** makes a Payment Link for what is left on one due (no part-payment; Razorpay sends no SMS or email, Raja sends the link). Blocked until the contract is accepted, by the screen and the database. **Copy pay link**, **Check** (asks Razorpay, in case a notification was missed) and **Cancel link**.
+- **Payment notifications**: `/api/razorpay/webhook` checks Razorpay's signature on the raw body, stores each event once by its event ID, and records the payment once by its payment ID. The payment ID and the date paid are saved; the due turns Paid and the contract Active. A failure asks Razorpay to retry.
+- **Manual payments**: amount, date, method, UTR or reference, optional screenshot, and an option to email the receipt. Any open Razorpay link for the due is cancelled at Razorpay first; if Razorpay says it was paid in the meantime, that payment is recorded instead and nothing is double-counted. Part payments are allowed; the due turns Paid when covered.
+- **Reversals**: a wrong entry is reversed with a reason and stays visible, struck through. The due goes back to Pending.
+- **Receipts**: each payment gets the next receipt number (`GS-R-00001`). The PDF shows the amount, method, reference, due, total fee, paid to date and outstanding balance after that payment; a reversed payment's receipt is marked REVERSED. Emailed to the client for Razorpay payments and, when ticked, manual ones.
+- **Refunds**: made in the Razorpay dashboard or by bank transfer, then recorded with amount, date, reason and reference. Never more than was paid.
+- **Open-ended monthly plans**: **Add next month's due** adds one more due at the agreed fee, one month after the last.
+- **Closed contracts**: remaining pending dues can be cancelled so they stop counting as owed.
+- **Client payments page** (`/d/<token>`, per contract): dues with **Pay now**, receipts and the signed agreement. 14-day link, replaceable and cancellable like the others.
 
 ## Rules enforced by the database
 
@@ -49,6 +62,8 @@ These hold even if someone bypasses the screens. They are covered by `npm run te
 - Changing terms or dues after approval returns the contract to Draft and cancels its agreement links. Dues of an accepted contract cannot change (only their payment status).
 - Payments can only be reversed with a reason, never edited or deleted. One Razorpay payment ID is stored once.
 - One open payment link per due. Repeated Razorpay webhook events are stored once.
+- No payment link or payment before acceptance. A manual payment is refused while a Razorpay link is open for the due, and cannot be more than what is left on it.
+- A due's status follows its payments; staff cannot mark it Paid by hand. Payment links and refunds cannot be edited or deleted; refunds never exceed payments.
 - Money is whole paise (`bigint`); times are `timestamptz` shown in IST; overdue is calculated, not stored.
 
 ## Setup
@@ -66,15 +81,16 @@ These hold even if someone bypasses the screens. They are covered by `npm run te
 
 5. Set up email: create a Resend account, verify the sending domain, and have Pragadheesh create the API key and enter `RESEND_API_KEY` and `EMAIL_FROM` in the hosting settings (not by chat or email).
 6. Copy `.env.example` to `.env.local` and fill it in. On Vercel, add the same variables in the project settings. `SUPABASE_SERVICE_ROLE_KEY` is server-only.
-7. In Settings, paste the real clauses into each template draft, have them reviewed, then publish.
-8. `npm install`, then `npm run dev`. On first sign-in each staff member scans a QR code with their authenticator app.
+7. Set up Razorpay in **test mode**: Pragadheesh creates the test API keys and enters `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in the hosting settings. In Razorpay, add a webhook to `<site>/api/razorpay/webhook` for `payment_link.paid`, `payment_link.cancelled` and `payment_link.expired`, with a secret he enters as `RAZORPAY_WEBHOOK_SECRET`. Live keys are switched in at launch.
+8. In Settings, paste the real clauses into each template draft, have them reviewed, then publish.
+9. `npm install`, then `npm run dev`. On first sign-in each staff member scans a QR code with their authenticator app.
 
 ## Checks
 
 ```bash
 npm run typecheck
 npm run lint
-npm test          # unit tests: tokens, uploads, formatting, validation, links, templates, dues, OTP
+npm test          # unit tests: tokens, uploads, formatting, validation, links, templates, dues, OTP, payments, webhook
 npm run test:db   # schema and security rules against a local Postgres (needs psql)
 npm run build
 ```

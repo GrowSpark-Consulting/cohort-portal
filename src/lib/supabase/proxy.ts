@@ -1,9 +1,12 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-/** Paths anyone may open: staff sign-in and the private client link pages. */
+/** Razorpay's payment notifications. The route checks Razorpay's signature itself. */
+export const WEBHOOK_PATH = "/api/razorpay/webhook";
+
+/** Paths anyone may open: staff sign-in, the private client link pages and the webhook. */
 export function isPublicPath(pathname: string): boolean {
-  return pathname === "/login" || pathname.startsWith("/d/");
+  return pathname === "/login" || pathname.startsWith("/d/") || pathname === WEBHOOK_PATH;
 }
 
 /**
@@ -15,8 +18,8 @@ export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
   const { pathname } = request.nextUrl;
 
-  // Client link pages never use the staff session.
-  if (pathname.startsWith("/d/")) return response;
+  // Client link pages and the webhook never use the staff session.
+  if (pathname.startsWith("/d/") || pathname === WEBHOOK_PATH) return response;
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,

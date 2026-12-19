@@ -20,7 +20,7 @@ export async function logActivity(
 
 /** Plain-language text for an activity entry. */
 export function describeActivity(action: string, details: Record<string, unknown>): string {
-  const d = (k: string) => (typeof details[k] === "string" ? (details[k] as string) : "");
+  const d = (k: string) => (typeof details[k] === "string" || typeof details[k] === "number" ? String(details[k]) : "");
   switch (action) {
     case "client.created":
       return "Client added";
@@ -37,7 +37,7 @@ export function describeActivity(action: string, details: Record<string, unknown
     case "document.unverified":
       return `Document marked unverified: ${d("label")}`;
     case "link.created":
-      return `${d("purpose") === "details" ? "Details" : d("purpose") === "agreement" ? "Agreement" : "Payments"} link created`;
+      return `${d("purpose") === "details" ? "Details" : d("purpose") === "agreement" ? "Agreement" : "Payments page"} link created`;
     case "link.revoked":
       return "Client link cancelled";
     case "link.opened":
@@ -68,6 +68,24 @@ export function describeActivity(action: string, details: Record<string, unknown
       return "Acceptance code emailed to client";
     case "contract.accepted":
       return "Client accepted the agreement";
+    case "payment_link.created":
+      return `Razorpay link created for due ${d("due")} (${d("amount")})${details.automatic ? ", opened on acceptance" : ""}`;
+    case "payment_link.cancelled":
+      return `Razorpay link for due ${d("due")} cancelled${details.reason ? ` (${d("reason")})` : ""}`;
+    case "payment.received":
+      return `Razorpay payment received: ${d("amount")}`;
+    case "payment.overpaid":
+      return `Overpayment of ${d("amount")} through Razorpay: refund the difference`;
+    case "payment.recorded":
+      return `Payment recorded for due ${d("due")}: ${d("amount")} by ${d("method")}`;
+    case "payment.reversed":
+      return `Payment of ${d("amount")} reversed: ${d("reason")}`;
+    case "refund.recorded":
+      return `Refund recorded: ${d("amount")} (${d("reason")})`;
+    case "due.added":
+      return "Next month's due added";
+    case "due.cancelled":
+      return `Due ${d("due")} cancelled`;
     default:
       return action;
   }

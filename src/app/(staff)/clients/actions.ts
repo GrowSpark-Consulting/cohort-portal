@@ -209,7 +209,7 @@ export async function finishStaffUpload(input: {
   type: string;
   path: string;
   originalName: string;
-}): Promise<FormState> {
+}): Promise<FormState & { documentId?: string }> {
   try {
     const staff = await assertStaff("admin");
     if (!UUID.test(input.clientId) || !isDocumentType(input.type)) return { message: "Choose a document type." };
@@ -224,7 +224,7 @@ export async function finishStaffUpload(input: {
     const checked = await completeUpload({ clientId: input.clientId, path: input.path });
     if (!checked.ok) return { message: checked.error };
 
-    const { error } = await db.from("documents").insert({
+    const { data: doc, error } = await db.from("documents").insert({
       client_id: input.clientId,
       business_id: input.businessId,
       type: input.type,
@@ -233,7 +233,7 @@ export async function finishStaffUpload(input: {
       mime_type: checked.value.mimeType,
       size_bytes: checked.value.size,
       uploaded_by: staff.id,
-    });
+    }).select("id").single<{ id: string }>();
     if (error) throw error;
     await logActivity(db, {
       userId: staff.id,
@@ -242,7 +242,7 @@ export async function finishStaffUpload(input: {
       details: { label: DOCUMENT_TYPES[input.type] },
     });
     revalidatePath(`/clients/${input.clientId}`);
-    return { ok: true, message: "Uploaded." };
+    return { ok: true, message: "Uploaded.", documentId: doc.id };
   } catch (e) {
     return failure(e);
   }

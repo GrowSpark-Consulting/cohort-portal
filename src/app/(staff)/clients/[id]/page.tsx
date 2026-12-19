@@ -20,6 +20,7 @@ import { OwnerForm } from "./owner-form";
 import { BusinessForm } from "./business-form";
 import { DetailsLinkCard } from "./details-link-card";
 import { DocumentsPanel } from "./documents-panel";
+import { PaymentsTab } from "./payments-tab";
 
 const TABS = [
   ["owner", "Owner"],
@@ -242,11 +243,7 @@ export default async function ClientProfilePage({ params, searchParams }: PagePr
         </div>
       )}
 
-      {tab === "payments" && (
-        <EmptyState title="Payments arrive in build step 3">
-          Dues, Razorpay links, manual payments and receipts follow the contract step.
-        </EmptyState>
-      )}
+      {tab === "payments" && <PaymentsTab clientId={id} isAdmin={isAdmin} names={names} />}
 
       {tab === "activity" &&
         ((activity ?? []).length === 0 ? (

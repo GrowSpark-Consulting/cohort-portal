@@ -104,6 +104,11 @@ export default async function ContractPage({ params }: PageProps<"/contracts/[id
                 <span className="tabular-nums">{rendered.duesTotal}</span>
               </li>
             </ul>
+            {accepted && (
+              <Link href={`/clients/${c.client_id}?tab=payments`} className="mt-3 inline-block text-sm font-medium text-brand-700 hover:underline">
+                Payments, links and receipts →
+              </Link>
+            )}
           </Card>
 
           <Card className="p-5 sm:p-6">
