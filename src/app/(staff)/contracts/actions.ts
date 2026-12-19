@@ -12,6 +12,9 @@ import { currentTermsHash, loadContract, renderContract, validApproval } from "@
 import { generateToken, hashToken } from "@/lib/tokens";
 import { linkExpiry, linkUrl, whatsappMessage } from "@/lib/links";
 import { todayIST } from "@/lib/client-status";
+import { createHash } from "node:crypto";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { FILES_BUCKET } from "@/lib/storage";
 
 type Result = { ok: true; message?: string; contractId?: string } | { ok: false; message: string; errors?: Record<string, string> };
 
@@ -31,7 +34,8 @@ const contractInput = z.object({
   contractId: z.string().regex(UUID).nullable(),
   businessId: z.string().regex(UUID, "Choose the business."),
   programId: z.string().regex(UUID, "Choose a program."),
-  templateId: z.string().regex(UUID, "Choose an agreement template."),
+  templateId: z.string().refine((t) => t === "" || UUID.test(t), "Choose an agreement template."),
+  acceptedOffline: z.boolean(),
   startDate: date,
   endDate: date.nullable(),
   planType: z.enum(["full", "instalments", "monthly", "custom"]),
@@ -62,11 +66,12 @@ export async function saveContract(raw: ContractInput): Promise<Result> {
     const [{ data: business }, { data: program }, { data: template }] = await Promise.all([
       db.from("businesses").select("id").eq("id", v.businessId).eq("client_id", v.clientId).maybeSingle(),
       db.from("programs").select("id, name").eq("id", v.programId).maybeSingle(),
-      db.from("templates").select("id, published_at").eq("id", v.templateId).maybeSingle(),
+      v.templateId ? db.from("templates").select("id, published_at").eq("id", v.templateId).maybeSingle() : Promise.resolve({ data: null }),
     ]);
     if (!business) errors.businessId = "Choose the business.";
     if (!program) errors.programId = "Choose a program.";
-    if (!template?.published_at) errors.templateId = "Choose a published template version.";
+    // A client who signed on paper may have no portal template; everyone else needs one.
+    if (v.templateId ? !template?.published_at : !v.acceptedOffline) errors.templateId = "Choose a published template version.";
 
     const openEnded = v.planType === "monthly" && v.endDate === null;
     if (v.planType !== "monthly" && !v.endDate) errors.endDate = "Choose an end date.";
@@ -94,7 +99,8 @@ export async function saveContract(raw: ContractInput): Promise<Result> {
     const row = {
       client_id: v.clientId,
       business_id: v.businessId,
-      template_id: v.templateId,
+      template_id: v.templateId || null,
+      accepted_offline: v.acceptedOffline,
       program_id: v.programId,
       program: program!.name as string,
       start_date: v.startDate,
@@ -151,8 +157,11 @@ export async function submitForApproval(contractId: string): Promise<Result> {
     if (!b) return { ok: false, message: "Unknown contract." };
     if (b.contract.status !== "draft") return { ok: false, message: "Only a draft can be submitted." };
     const { problems } = renderContract(b, todayIST());
-    if (!b.business.signer_authority_confirmed_at) problems.push("The client has not yet confirmed they can sign for the business (details link).");
-    if (!b.client.email) problems.push("The client has no email address for the OTP.");
+    if (!b.contract.accepted_offline) {
+      // Paper-signed contracts were signed outside the portal, so these checks do not apply.
+      if (!b.business.signer_authority_confirmed_at) problems.push("The client has not yet confirmed they can sign for the business (details link).");
+      if (!b.client.email) problems.push("The client has no email address for the OTP.");
+    }
     if (problems.length) return { ok: false, message: problems.join(" ") };
     const { error } = await db.from("contracts").update({ status: "awaiting_approval", submitted_at: new Date().toISOString() }).eq("id", contractId);
     if (error) throw error;
@@ -240,6 +249,7 @@ export async function sendAgreement(contractId: string): Promise<{ ok: true; lin
     const db = await createClient();
     const b = await loadContract(db, contractId);
     if (!b) return { ok: false, message: "Unknown contract." };
+    if (b.contract.accepted_offline) return { ok: false, message: "This client signed on paper. Record the offline acceptance instead." };
     if (b.contract.status !== "approved" && b.contract.status !== "sent") return { ok: false, message: "Only an approved contract can be sent." };
     if (!validApproval(b)) return { ok: false, message: "The terms no longer match the approval. Submit it for approval again." };
 
@@ -355,6 +365,59 @@ export async function closeContract(contractId: string, outcome: "completed" | "
     await logActivity(db, { userId: staff.id, clientId: data.client_id, action: "contract.closed", details: { contract_id: contractId, outcome, reason: reason.trim() } });
     revalidatePath(`/contracts/${contractId}`);
     return { ok: true };
+  } catch (e) {
+    return failure(e);
+  }
+}
+
+/**
+ * For clients who signed on paper: records the acceptance against the uploaded
+ * signed PDF once Pragadheesh has approved the terms. The database function
+ * checks the approval, the document and the date.
+ */
+export async function recordOfflineAcceptance(
+  contractId: string,
+  input: { documentId: string; signerName: string; signedOn: string },
+): Promise<Result> {
+  try {
+    const staff = await assertStaff("admin");
+    if (!UUID.test(contractId) || !UUID.test(input.documentId)) return { ok: false, message: "Unknown contract or document." };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.signedOn) || input.signedOn > todayIST()) return { ok: false, message: "Enter the date it was signed (not in the future)." };
+    const db = await createClient();
+    const b = await loadContract(db, contractId);
+    if (!b) return { ok: false, message: "Unknown contract." };
+    if (!b.contract.accepted_offline) return { ok: false, message: "This contract is not marked as signed on paper." };
+    if (b.contract.status !== "approved" || !validApproval(b)) return { ok: false, message: "Pragadheesh must approve the current terms first." };
+
+    const { data: doc } = await db
+      .from("documents")
+      .select("id, file_path, mime_type, client_id, type")
+      .eq("id", input.documentId)
+      .maybeSingle<{ id: string; file_path: string; mime_type: string; client_id: string; type: string }>();
+    if (!doc || doc.client_id !== b.client.id || doc.type !== "signed_agreement" || doc.mime_type !== "application/pdf") {
+      return { ok: false, message: "Choose this client's signed agreement, uploaded as a PDF." };
+    }
+    // Fingerprint the stored file exactly as kept.
+    const { data: file, error: dlError } = await createAdminClient().storage.from(FILES_BUCKET).download(doc.file_path);
+    if (dlError || !file) return { ok: false, message: "Could not read the signed agreement file. Please try again." };
+    const sha256 = createHash("sha256").update(Buffer.from(await file.arrayBuffer())).digest("hex");
+
+    const { error } = await db.rpc("record_offline_acceptance", {
+      p_contract_id: contractId,
+      p_document_id: doc.id,
+      p_signer_name: input.signerName.trim(),
+      p_pdf_sha256: sha256,
+      p_terms_hash: currentTermsHash(b),
+      p_accepted_on: input.signedOn,
+    });
+    if (error) {
+      if (error.code === "23514" || error.code === "42501") return { ok: false, message: error.message };
+      throw error;
+    }
+    await logActivity(db, { userId: staff.id, clientId: b.client.id, action: "contract.accepted_offline", details: { contract_id: contractId, signed_on: input.signedOn } });
+    revalidatePath(`/contracts/${contractId}`);
+    revalidatePath(`/clients/${b.client.id}`);
+    return { ok: true, message: "Recorded as accepted offline. Enter any past payments on the Payments tab." };
   } catch (e) {
     return failure(e);
   }

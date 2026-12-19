@@ -12,6 +12,7 @@ import {
   createAmendment,
   decide,
   deleteDraft,
+  recordOfflineAcceptance,
   sendAgreement,
   submitForApproval,
   withdrawSubmission,
@@ -28,6 +29,9 @@ type Props = {
   approvalValid: boolean;
   openLink: { expiresAt: string; lastOpenedAt: string | null } | null;
   today: string;
+  offline: boolean;
+  signedDocs: Array<{ id: string; label: string }>;
+  signerName: string;
 };
 
 export function ContractActions(p: Props) {
@@ -111,7 +115,15 @@ export function ContractActions(p: Props) {
           </>
         ))}
 
-      {(p.status === "approved" || p.status === "sent") && (
+      {p.offline && p.status === "approved" && (
+        <OfflineAcceptance
+          {...p}
+          pending={pending}
+          onSubmit={(input) => run(() => recordOfflineAcceptance(p.contractId, input))}
+        />
+      )}
+
+      {!p.offline && (p.status === "approved" || p.status === "sent") && (
         <div className="space-y-3">
           {p.status === "approved" ? (
             <p className="text-sm text-stone-600">Approved. Send the agreement link to the client.</p>
@@ -229,6 +241,51 @@ function CloseForm({ contractId, today, onDone }: { contractId: string; today: s
       >
         Close contract
       </Button>
+    </div>
+  );
+}
+
+function OfflineAcceptance(
+  p: Props & { pending: boolean; onSubmit: (input: { documentId: string; signerName: string; signedOn: string }) => void },
+) {
+  const [documentId, setDocumentId] = useState(p.signedDocs[0]?.id ?? "");
+  const [signerName, setSignerName] = useState(p.signerName);
+  const [signedOn, setSignedOn] = useState("");
+  const isAdmin = p.role === "admin";
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-stone-600">Approved. Record that the client signed on paper, using the signed agreement uploaded on the Documents tab.</p>
+      {!p.approvalValid && <Notice tone="amber">The terms no longer match the approval.</Notice>}
+      {isAdmin &&
+        (p.signedDocs.length === 0 ? (
+          <Notice tone="amber">
+            Upload the signed agreement as a PDF on the client&apos;s Documents tab (type &quot;Signed agreement (offline)&quot;) first.
+          </Notice>
+        ) : (
+          <div className="space-y-3">
+            <Field label="Signed agreement" name="documentId" required>
+              <Select name="documentId" value={documentId} onChange={(e) => setDocumentId(e.target.value)}>
+                {p.signedDocs.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Signed by" name="signerName" required>
+              <Input name="signerName" value={signerName} onChange={(e) => setSignerName(e.target.value)} />
+            </Field>
+            <Field label="Date signed" name="signedOn" required>
+              <Input name="signedOn" type="date" max={p.today} value={signedOn} onChange={(e) => setSignedOn(e.target.value)} />
+            </Field>
+            <Button
+              disabled={p.pending || !p.approvalValid || !documentId || !signedOn || signerName.trim().length < 3}
+              onClick={() => confirm("Record this contract as accepted offline? It cannot be edited afterwards.") && p.onSubmit({ documentId, signerName, signedOn })}
+            >
+              Record offline acceptance
+            </Button>
+          </div>
+        ))}
     </div>
   );
 }

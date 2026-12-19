@@ -68,6 +68,8 @@ export function describeActivity(action: string, details: Record<string, unknown
       return "Acceptance code emailed to client";
     case "contract.accepted":
       return "Client accepted the agreement";
+    case "contract.accepted_offline":
+      return `Recorded as signed on paper on ${d("signed_on")}`;
     case "payment_link.created":
       return `Razorpay link created for due ${d("due")} (${d("amount")})${details.automatic ? ", opened on acceptance" : ""}`;
     case "payment_link.cancelled":

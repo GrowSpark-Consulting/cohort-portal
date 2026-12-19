@@ -52,7 +52,8 @@ export default async function ClientsPage({ searchParams }: PageProps<"/clients"
     .map((c) => ({
       ...c,
       status: recordStatus(c),
-      overdue: c.contracts.some((k) => overdueContracts.has(k.id)),
+      // Same rule as the dashboard: unpaid past-due dues on accepted or active contracts.
+      overdue: c.contracts.some((k) => overdueContracts.has(k.id) && (k.status === "accepted" || k.status === "active")),
     }))
     .filter((c) => {
       if (needle) {

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Badge, Button, Card, PageHeader } from "@/components/ui";
+import { launchChecks } from "@/lib/launch-checks";
 import { formatDateIST } from "@/lib/format";
 import { templateLabel } from "@/lib/contracts/load";
 import { BusinessSettingsForm, type BusinessSettings } from "./settings-form";
@@ -15,17 +16,47 @@ type TemplateListRow = { id: string; name: string; version: number; published_at
 export default async function SettingsPage() {
   await requireStaff("admin");
   const db = await createClient();
-  const [{ data: settings }, { data: templates }, { data: programs }] = await Promise.all([
+  const [{ data: settings }, { data: templates }, { data: programs }, { data: staffUsers }] = await Promise.all([
     db.from("business_settings").select("legal_name, address, email, phone, gstin").single<BusinessSettings>(),
     db.from("templates").select("id, name, version, published_at, created_at").order("name").order("version", { ascending: false }).returns<TemplateListRow[]>(),
     db.from("programs").select("id, name, kind, active").order("name"),
+    db.from("users").select("role").returns<Array<{ role: string }>>(),
   ]);
+  const checks = launchChecks({
+    env: process.env,
+    publishedTemplates: (templates ?? []).filter((t) => t.published_at).map((t) => t.name),
+    business: { legal_name: settings?.legal_name ?? null, address: settings?.address ?? null, email: settings?.email ?? null },
+    staffRoles: (staffUsers ?? []).map((u) => u.role),
+    activePrograms: (programs ?? []).filter((p) => p.active).length,
+  });
+  const ready = checks.every((c) => c.ok);
   const names = [...new Set((templates ?? []).map((t) => t.name))];
 
   return (
     <>
       <PageHeader title="Settings" description="Agreement templates, programs and business details." />
       <div className="space-y-6">
+        <Card className="p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Launch checks</h2>
+            <Badge tone={ready ? "green" : "amber"}>{ready ? "Ready" : `${checks.filter((c) => !c.ok).length} to do`}</Badge>
+          </div>
+          <p className="mt-1 text-sm text-stone-500">Shows whether each setting is in place, never its value. The full launch list is in docs/LAUNCH.md.</p>
+          <ul className="mt-4 divide-y divide-stone-100 text-sm">
+            {checks.map((c) => (
+              <li key={c.label} className="flex items-start gap-3 py-2.5">
+                <span className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-xs font-bold text-white ${c.ok ? "bg-brand-600" : "bg-amber-500"}`}>
+                  {c.ok ? "✓" : "!"}
+                </span>
+                <span>
+                  <span className="font-medium text-stone-800">{c.label}</span>
+                  <span className="block text-stone-500">{c.detail}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+
         <Card className="p-5 sm:p-6">
           <h2 className="font-semibold">Agreement templates</h2>
           <p className="mt-1 mb-4 text-sm text-stone-500">

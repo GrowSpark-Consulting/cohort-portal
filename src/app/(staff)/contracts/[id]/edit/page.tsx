@@ -40,6 +40,7 @@ export default async function EditContractPage({ params }: PageProps<"/contracts
           businessId: c.business_id,
           programId: c.program_id ?? "",
           templateId: c.template_id ?? "",
+          acceptedOffline: c.accepted_offline,
           startDate: c.start_date ?? "",
           endDate: c.end_date,
           planType: c.plan_type,

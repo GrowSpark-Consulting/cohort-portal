@@ -107,6 +107,7 @@ export function currentTermsHash(b: ContractBundle): string {
     taxRate: c.tax_rate,
     moneyBack: c.money_back,
     scope: c.scope,
+    acceptedOffline: c.accepted_offline,
     dues: b.dues.map((d) => ({ number: d.number, amountPaise: d.amount_paise, dueDate: d.due_date })),
   });
 }
@@ -159,7 +160,15 @@ export function agreementData(b: ContractBundle, agreementDate: string): Agreeme
 export function renderContract(b: ContractBundle, agreementDate: string): RenderedAgreement {
   const problems: string[] = [];
   if (!b.template) {
-    return { blocks: [], dueLines: [], duesTotal: formatPaise(0), text: "", problems: ["Choose an agreement template."] };
+    if (!b.contract.accepted_offline) {
+      return { blocks: [], dueLines: [], duesTotal: formatPaise(0), text: "", problems: ["Choose an agreement template."] };
+    }
+    // Signed on paper without a portal template: only the money checks apply.
+    if (b.dues.length === 0) problems.push("The contract has no dues.");
+    const final = finalAmountPaise({ totalFeePaise: b.contract.total_fee_paise, taxRate: b.contract.tax_rate });
+    const total = sumDues(b.dues.map((d) => ({ amountPaise: d.amount_paise })));
+    if (final !== null && total !== final) problems.push("The dues do not add up to the final amount.");
+    return { blocks: [], dueLines: [], duesTotal: formatPaise(total), text: "", problems };
   }
   if (!b.template.published_at) problems.push("The template version is not published.");
   const { input, dueLines } = buildRenderInput(agreementData(b, agreementDate));

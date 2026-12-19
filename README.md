@@ -10,7 +10,7 @@ Next.js on Vercel, Supabase (Postgres, staff login with 2FA, private file storag
 | 1. Records | Staff login with 2FA, clients, businesses, documents, client details link | **Built** |
 | 2. Contracts | Templates, contract builder, approval, OTP acceptance, locked PDF | **Built** (templates need the real clauses) |
 | 3. Payments | Dues, Razorpay (test mode), manual payments, receipts | **Built** (needs Razorpay test keys) |
-| 4. Launch | Dashboard money figures, import of 3 clients, backups, live keys | Not started |
+| 4. Launch | Dashboard money figures, import of 3 clients, backups, live keys | **Built** (launch tasks in [docs/LAUNCH.md](docs/LAUNCH.md)) |
 
 The full database schema for all four steps is already in place, so later steps add code, not table changes.
 
@@ -51,6 +51,28 @@ The full database schema for all four steps is already in place, so later steps 
 - **Closed contracts**: remaining pending dues can be cancelled so they stop counting as owed.
 - **Client payments page** (`/d/<token>`, per contract): dues with **Pay now**, receipts and the signed agreement. 14-day link, replaceable and cancellable like the others.
 
+## What step 4 does
+
+- **Dashboard**:
+  - Collected and refunded this month (IST).
+  - Due in the next 30 days.
+  - Overdue, with the number of clients.
+  - Contracts waiting for action: awaiting approval, approved but not sent, sent (with expired links), drafts, client details and documents to verify.
+  - Lists of overdue dues and dues coming up.
+  - Fees received under money-back contracts, net of refunds, with late payments counted.
+  - Totals use the same calculation as the Payments tab, and count only accepted or active contracts.
+- **Paper agreements** (importing clients who already signed):
+  - In the contract builder, tick **Already signed on paper**; a template is optional.
+  - The contract still needs Pragadheesh's approval. Then **Record offline acceptance** links the uploaded signed PDF, the signer's name and the date.
+  - The database checks the approval, the terms fingerprint, and that the file is that client's signed agreement.
+  - Past payments go in as manual payments with their real dates; no Razorpay link is opened automatically.
+- **Launch checks** (Settings): shows what is missing before launch, including live Razorpay keys on production. It shows whether each value is set, never the value itself.
+- **Backups**:
+  - `scripts/backup.sh` dumps the database and copies the private files, which Supabase backups do not include.
+  - `scripts/restore-storage.mjs` puts the files back.
+  - `scripts/verify-totals.sql` gives totals to compare after a restore.
+  - The restore steps are in [docs/LAUNCH.md](docs/LAUNCH.md).
+
 ## Rules enforced by the database
 
 These hold even if someone bypasses the screens. They are covered by `npm run test:db`:
@@ -64,6 +86,7 @@ These hold even if someone bypasses the screens. They are covered by `npm run te
 - One open payment link per due. Repeated Razorpay webhook events are stored once.
 - No payment link or payment before acceptance. A manual payment is refused while a Razorpay link is open for the due, and cannot be more than what is left on it.
 - A due's status follows its payments; staff cannot mark it Paid by hand. Payment links and refunds cannot be edited or deleted; refunds never exceed payments.
+- A paper acceptance needs the approver's approval of the same terms and that client's signed PDF; switching a contract to or from paper after approval returns it to Draft.
 - Money is whole paise (`bigint`); times are `timestamptz` shown in IST; overdue is calculated, not stored.
 
 ## Setup
@@ -91,9 +114,13 @@ These hold even if someone bypasses the screens. They are covered by `npm run te
 npm run typecheck
 npm run lint
 npm test          # unit tests: tokens, uploads, formatting, validation, links, templates, dues, OTP, payments, webhook
-npm run test:db   # schema and security rules against a local Postgres (needs psql)
+npm run test:db   # schema and security rules, then a dump-and-restore check, against a local Postgres (needs psql, pg_dump)
 npm run build
 ```
+
+## Launch
+
+Follow [docs/LAUNCH.md](docs/LAUNCH.md): backups and one test restore, importing the 3 existing clients, live Razorpay keys, and the ready checklist.
 
 ## Still to decide
 

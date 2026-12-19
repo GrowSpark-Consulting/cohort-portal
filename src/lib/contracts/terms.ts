@@ -13,6 +13,8 @@ export type Terms = {
   taxRate: number | null;
   moneyBack: boolean;
   scope: string | null;
+  /** Signed on paper: changing this needs a fresh approval too. */
+  acceptedOffline?: boolean;
   dues: Array<{ number: number; amountPaise: number; dueDate: string }>;
 };
 
@@ -30,6 +32,7 @@ export function termsHash(terms: Terms): string {
     ...terms,
     taxRate: terms.taxRate === null ? null : Number(terms.taxRate),
     scope: terms.scope?.trim() || null,
+    acceptedOffline: terms.acceptedOffline ? true : undefined,
     dues: [...terms.dues]
       .sort((a, b) => a.number - b.number)
       .map((d) => ({ number: d.number, amountPaise: Number(d.amountPaise), dueDate: d.dueDate })),

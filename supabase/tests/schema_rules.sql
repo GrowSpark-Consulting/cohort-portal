@@ -384,4 +384,75 @@ select public.t_check((select amount_paise = 2500000 and due_date = '2027-02-28'
 select public.t_refused($$select public.add_next_monthly_due('30000000-0000-0000-0000-000000000001')$$,
   'no extra dues on a fixed-fee contract');
 
+
+-- ---------------------------------------------------------------------------
+-- Step 4: launch
+-- ---------------------------------------------------------------------------
+
+-- 27. Clients who signed on paper: approval first, then the offline acceptance.
+insert into public.contracts (id, client_id, business_id, program, total_fee_paise, accepted_offline) values
+  ('30000000-0000-0000-0000-000000000007', '10000000-0000-0000-0000-000000000001',
+   '20000000-0000-0000-0000-000000000001', '12-month cohort', 6000000, true);
+insert into public.dues (contract_id, number, amount_paise, due_date) values
+  ('30000000-0000-0000-0000-000000000007', 1, 6000000, '2026-06-01');
+insert into public.documents (id, client_id, type, file_path, mime_type, size_bytes) values
+  ('90000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'signed_agreement',
+   'clients/10000000-0000-0000-0000-000000000001/signed_agreement/a.pdf', 'application/pdf', 1000),
+  ('90000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', 'pan',
+   'clients/10000000-0000-0000-0000-000000000001/pan/b.pdf', 'application/pdf', 1000);
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+select public.t_refused($$select public.record_offline_acceptance('30000000-0000-0000-0000-000000000007',
+  '90000000-0000-0000-0000-000000000001', 'Existing Client', repeat('b', 64), 'h7', '2026-05-20')$$,
+  'offline acceptance needs approval first');
+reset role;
+update public.contracts set status = 'awaiting_approval' where id = '30000000-0000-0000-0000-000000000007';
+insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000007', '00000000-0000-0000-0000-00000000000b', 'approved', 'h7');
+select public.t_act_as('00000000-0000-0000-0000-00000000000b', 'aal2');
+set role authenticated;
+select public.t_refused($$select public.record_offline_acceptance('30000000-0000-0000-0000-000000000007',
+  '90000000-0000-0000-0000-000000000001', 'Existing Client', repeat('b', 64), 'h7', '2026-05-20')$$,
+  'the approver cannot record an offline acceptance');
+reset role;
+select public.t_act_as('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+select public.t_refused($$update public.contracts set status = 'accepted' where id = '30000000-0000-0000-0000-000000000007'$$,
+  'Accepted offline cannot be set directly');
+select public.t_refused($$select public.record_offline_acceptance('30000000-0000-0000-0000-000000000007',
+  '90000000-0000-0000-0000-000000000001', 'Existing Client', repeat('b', 64), 'other', '2026-05-20')$$,
+  'offline acceptance refused when terms differ');
+select public.t_refused($$select public.record_offline_acceptance('30000000-0000-0000-0000-000000000007',
+  '90000000-0000-0000-0000-000000000002', 'Existing Client', repeat('b', 64), 'h7', '2026-05-20')$$,
+  'offline acceptance needs a signed agreement document');
+select public.t_refused($$select public.record_offline_acceptance('30000000-0000-0000-0000-000000000007',
+  '90000000-0000-0000-0000-000000000001', 'Existing Client', repeat('b', 64), 'h7', '2999-01-01')$$,
+  'signing date cannot be in the future');
+select public.t_refused($$select public.record_offline_acceptance('30000000-0000-0000-0000-000000000005',
+  '90000000-0000-0000-0000-000000000001', 'Existing Client', repeat('b', 64), 'h7', '2026-05-20')$$,
+  'only contracts marked as signed on paper');
+select public.record_offline_acceptance('30000000-0000-0000-0000-000000000007',
+  '90000000-0000-0000-0000-000000000001', 'Existing Client', repeat('b', 64), 'h7', '2026-05-20');
+reset role;
+select public.t_check((select status = 'accepted' from public.contracts where id = '30000000-0000-0000-0000-000000000007'),
+  'offline acceptance makes the contract Accepted');
+insert into public.contracts (id, client_id, business_id, program, total_fee_paise) values
+  ('30000000-0000-0000-0000-000000000008', '10000000-0000-0000-0000-000000000001',
+   '20000000-0000-0000-0000-000000000001', '12-month cohort', 6000000);
+update public.contracts set status = 'awaiting_approval' where id = '30000000-0000-0000-0000-000000000008';
+insert into public.approvals (contract_id, user_id, decision, terms_hash)
+  values ('30000000-0000-0000-0000-000000000008', '00000000-0000-0000-0000-00000000000b', 'approved', 'h8');
+update public.contracts set accepted_offline = true where id = '30000000-0000-0000-0000-000000000008';
+select public.t_check((select status = 'draft' from public.contracts where id = '30000000-0000-0000-0000-000000000008'),
+  'switching to paper after approval needs a new approval');
+select public.t_check((select (accepted_at at time zone 'Asia/Kolkata')::date = '2026-05-20' and otp_verified_at is null
+  from public.acceptances where contract_id = '30000000-0000-0000-0000-000000000007'), 'the signing date is kept');
+select public.t_check((select verified_at is not null from public.documents where id = '90000000-0000-0000-0000-000000000001'),
+  'the signed scan is marked verified');
+insert into public.payments (due_id, amount_paise, method, reference, paid_at)
+  select id, 6000000, 'bank_transfer', 'UTR-OLD', '2026-06-02T06:30:00Z' from public.dues
+   where contract_id = '30000000-0000-0000-0000-000000000007';
+select public.t_check((select status = 'active' from public.contracts where id = '30000000-0000-0000-0000-000000000007'),
+  'past payments with real dates can be entered');
+
 \echo 'All schema rule checks passed.'

@@ -36,6 +36,7 @@ export default async function NewContractPage({ params }: PageProps<"/clients/[i
           businessId: o.businesses[0]?.id ?? "",
           programId: cohort?.id ?? "",
           templateId: o.templates.find((t) => t.name === "cohort")?.id ?? "",
+          acceptedOffline: false,
           startDate: "",
           endDate: null,
           planType: "full",

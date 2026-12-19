@@ -29,10 +29,13 @@ export default async function ContractPage({ params }: PageProps<"/contracts/[id
   const hash = currentTermsHash(b);
   const approval = validApproval(b);
 
-  const [{ data: users }, { data: links }, { data: amendments }] = await Promise.all([
+  const [{ data: users }, { data: links }, { data: amendments }, { data: signedDocs }] = await Promise.all([
     db.from("users").select("id, name"),
     db.from("access_links").select("id, expires_at, revoked_at, last_opened_at, created_at").eq("contract_id", id).eq("purpose", "agreement").order("created_at", { ascending: false }),
     db.from("contracts").select("id, status, created_at").eq("parent_contract_id", id).order("created_at"),
+    c.accepted_offline && !accepted
+      ? db.from("documents").select("id, original_name, created_at").eq("client_id", c.client_id).eq("type", "signed_agreement").eq("mime_type", "application/pdf").order("created_at", { ascending: false })
+      : Promise.resolve({ data: [] as Array<{ id: string; original_name: string | null; created_at: string }> }),
   ]);
   const names = new Map((users ?? []).map((u) => [u.id as string, u.name as string]));
   const openLink = (links ?? []).find((l) => isLinkUsable(l));
@@ -48,6 +51,7 @@ export default async function ContractPage({ params }: PageProps<"/contracts/[id
             {c.program}
             <Badge tone={RECORD_STATUS_TONES[c.status]}>{CONTRACT_STATUSES[c.status]}</Badge>
             {c.parent_contract_id && <Badge tone="blue">Amendment</Badge>}
+            {c.accepted_offline && <Badge tone="blue">Signed on paper</Badge>}
           </span>
         }
         description={`${b.client.full_name} · ${b.business.name} · ${contractReference(c.id)}`}
@@ -114,14 +118,37 @@ export default async function ContractPage({ params }: PageProps<"/contracts/[id
           <Card className="p-5 sm:p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold">{accepted ? "Signed agreement" : "Full agreement"}</h2>
-              <a href={`/api/contracts/${id}/pdf`} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-brand-700 hover:underline">
-                {accepted ? "Download signed PDF" : "Download review PDF"}
-              </a>
+              {(accepted || rendered.blocks.length > 0) && (
+                <a href={`/api/contracts/${id}/pdf`} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-brand-700 hover:underline">
+                  {accepted ? (c.accepted_offline ? "Open signed scan (PDF)" : "Download signed PDF") : "Download review PDF"}
+                </a>
+              )}
             </div>
+            {c.accepted_offline && (
+              <p className="mb-4 text-sm text-stone-600">
+                This client signed on paper. The uploaded signed PDF is the agreement{rendered.blocks.length ? "; the text below is the matching portal template, for reference." : "."}
+                {!accepted && " Check the key terms against it before approving."}
+              </p>
+            )}
+            {c.accepted_offline && !accepted && (
+              <ul className="mb-4 space-y-1 text-sm">
+                {(signedDocs ?? []).length === 0 ? (
+                  <li className="text-amber-700">No signed agreement PDF uploaded yet (client&apos;s Documents tab).</li>
+                ) : (
+                  (signedDocs ?? []).map((d) => (
+                    <li key={d.id}>
+                      <a href={`/api/files/${d.id}`} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-700 hover:underline">
+                        Open {d.original_name ?? "signed agreement"}
+                      </a>
+                    </li>
+                  ))
+                )}
+              </ul>
+            )}
             {rendered.blocks.length ? (
               <AgreementView blocks={rendered.blocks} dueLines={rendered.dueLines} duesTotal={rendered.duesTotal} />
             ) : (
-              <p className="text-sm text-stone-500">Choose a template to see the agreement.</p>
+              !c.accepted_offline && <p className="text-sm text-stone-500">Choose a template to see the agreement.</p>
             )}
           </Card>
         </div>
@@ -135,6 +162,9 @@ export default async function ContractPage({ params }: PageProps<"/contracts/[id
             termsHash={hash}
             hasProblems={rendered.problems.length > 0}
             approvalValid={Boolean(approval)}
+            offline={c.accepted_offline}
+            signedDocs={(signedDocs ?? []).map((d) => ({ id: d.id, label: `${d.original_name ?? "Signed agreement"} (uploaded ${formatDateIST(d.created_at)})` }))}
+            signerName={b.client.full_name}
             openLink={openLink ? { expiresAt: formatDateTimeIST(openLink.expires_at), lastOpenedAt: openLink.last_opened_at ? formatDateTimeIST(openLink.last_opened_at) : null } : null}
             today={todayIST()}
           />
@@ -144,9 +174,10 @@ export default async function ContractPage({ params }: PageProps<"/contracts/[id
               <h3 className="font-medium">Acceptance</h3>
               <dl className="mt-3 space-y-2">
                 {[
-                  ["Typed name", accepted.typed_name],
+                  ["Method", c.accepted_offline ? "Signed on paper, recorded by staff" : "In the portal, confirmed with an email code"],
+                  [c.accepted_offline ? "Signed by" : "Typed name", accepted.typed_name],
                   ["Signer's role", accepted.signer_role ?? "—"],
-                  ["Accepted", formatDateTimeIST(accepted.accepted_at)],
+                  ["Accepted", c.accepted_offline ? formatDateIST(accepted.accepted_at) : formatDateTimeIST(accepted.accepted_at)],
                   ["OTP verified", formatDateTimeIST(accepted.otp_verified_at)],
                   ["IP address", accepted.ip ?? "—"],
                   ["Browser", accepted.user_agent ?? "—"],

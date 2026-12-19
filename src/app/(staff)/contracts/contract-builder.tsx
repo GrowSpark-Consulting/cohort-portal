@@ -160,10 +160,32 @@ export function ContractBuilder({
                 ))}
               </Select>
             </Field>
+            <label className={cx("flex items-start gap-3 rounded-xl border p-4 sm:col-span-2", v.acceptedOffline ? "border-sky-300 bg-sky-50" : "border-stone-200")}>
+              <input
+                type="checkbox"
+                checked={v.acceptedOffline}
+                onChange={(e) => set("acceptedOffline", e.target.checked)}
+                className="mt-0.5 size-5 accent-brand-700"
+              />
+              <span className="text-sm">
+                <span className="font-medium">Already signed on paper</span>
+                <br />
+                <span className="text-stone-600">
+                  For existing clients. Enter the terms exactly as signed; after Pragadheesh approves them, record the acceptance with the
+                  uploaded signed PDF instead of sending a link. Past payments can then be entered with their real dates.
+                </span>
+              </span>
+            </label>
             <div className="sm:col-span-2">
-              <Field label="Agreement template" name="templateId" error={errors.templateId} required hint={templates.length === 0 ? "No published template yet. Publish one in Settings first." : undefined}>
+              <Field
+                label="Agreement template"
+                name="templateId"
+                error={errors.templateId}
+                required={!v.acceptedOffline}
+                hint={v.acceptedOffline ? "Optional for a paper agreement." : templates.length === 0 ? "No published template yet. Publish one in Settings first." : undefined}
+              >
                 <Select name="templateId" value={v.templateId} onChange={(e) => set("templateId", e.target.value)} error={errors.templateId}>
-                  <option value="">Choose…</option>
+                  <option value="">{v.acceptedOffline ? "None (paper agreement only)" : "Choose…"}</option>
                   {templates.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.label}
@@ -328,7 +350,9 @@ export function ContractBuilder({
             <AgreementView blocks={rendered.blocks} dueLines={rendered.dueLines} duesTotal={formatPaise(duesTotal)} />
           </div>
         ) : (
-          <p className="text-sm text-stone-500">Choose the business and template to see the agreement.</p>
+          <p className="text-sm text-stone-500">
+            {v.acceptedOffline && !template ? "Signed on paper: the uploaded signed PDF is the agreement." : "Choose the business and template to see the agreement."}
+          </p>
         )}
       </Card>
     </div>
